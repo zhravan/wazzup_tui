@@ -14,12 +14,12 @@ func Open(path string)(*Store,error){
  db,err:=sql.Open("sqlite3","file:"+path+"?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=5000");if err!=nil{return nil,err};db.SetMaxOpenConns(1)
  schema:=[]string{
   `CREATE TABLE IF NOT EXISTS chats(jid TEXT PRIMARY KEY,name TEXT NOT NULL DEFAULT '',last_message TEXT NOT NULL DEFAULT '',last_message_at INTEGER NOT NULL DEFAULT 0,unread INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0,pinned INTEGER NOT NULL DEFAULT 0)`,
-  `CREATE TABLE IF NOT EXISTS messages(id TEXT NOT NULL,chat_jid TEXT NOT NULL,sender_jid TEXT NOT NULL DEFAULT '',body TEXT NOT NULL DEFAULT '',timestamp INTEGER NOT NULL,from_me INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'received',PRIMARY KEY(chat_jid,id))`,
+  `CREATE TABLE IF NOT EXISTS messages(id TEXT NOT NULL,chat_jid TEXT NOT NULL,sender_jid TEXT NOT NULL DEFAULT '',body TEXT NOT NULL DEFAULT '',timestamp INTEGER NOT NULL,from_me INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'received',raw BLOB,PRIMARY KEY(chat_jid,id))`,
   `CREATE INDEX IF NOT EXISTS idx_messages_chat_time ON messages(chat_jid,timestamp)`,
  }
  for _,q:=range schema{if _,err=db.Exec(q);err!=nil{db.Close();return nil,err}}
  // Upgrade databases created by early Wazzup builds.
- for _,q:=range []string{`ALTER TABLE chats ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,`ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`}{if _,err=db.Exec(q);err!=nil&&!strings.Contains(strings.ToLower(err.Error()),"duplicate column"){db.Close();return nil,err}}
+ for _,q:=range []string{`ALTER TABLE messages ADD COLUMN raw BLOB`,`ALTER TABLE chats ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,`ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`}{if _,err=db.Exec(q);err!=nil&&!strings.Contains(strings.ToLower(err.Error()),"duplicate column"){db.Close();return nil,err}}
  return &Store{db},nil
 }
 func(s *Store)Close()error{return s.DB.Close()}
@@ -28,7 +28,7 @@ func(s *Store)UpsertChat(c domain.Chat)error{
 }
 func(s *Store)SaveMessage(m domain.Message)error{
  tx,err:=s.DB.Begin();if err!=nil{return err};defer tx.Rollback()
- res,err:=tx.Exec(`INSERT INTO messages(id,chat_jid,sender_jid,body,timestamp,from_me,status) VALUES(?,?,?,?,?,?,?) ON CONFLICT(chat_jid,id) DO NOTHING`,m.ID,m.ChatJID,m.SenderJID,m.Body,m.Timestamp.Unix(),m.FromMe,m.Status);if err!=nil{return err}
+ res,err:=tx.Exec(`INSERT INTO messages(id,chat_jid,sender_jid,body,timestamp,from_me,status,raw) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(chat_jid,id) DO NOTHING`,m.ID,m.ChatJID,m.SenderJID,m.Body,m.Timestamp.Unix(),m.FromMe,m.Status,m.Raw);if err!=nil{return err}
  n,_:=res.RowsAffected()
  if n==0{return tx.Commit()}
  unread:=0;if !m.FromMe{unread=1}
@@ -42,13 +42,13 @@ func(s *Store)Chats(includeArchived bool)([]domain.Chat,error){
  return out,rows.Err()
 }
 func(s *Store)Messages(jid string,limit int)([]domain.Message,error){
- rows,err:=s.DB.Query(`SELECT id,chat_jid,sender_jid,body,timestamp,from_me,status FROM messages WHERE chat_jid=? ORDER BY timestamp DESC LIMIT ?`,jid,limit);if err!=nil{return nil,err};defer rows.Close();var out []domain.Message
- for rows.Next(){var m domain.Message;var ts int64;if err:=rows.Scan(&m.ID,&m.ChatJID,&m.SenderJID,&m.Body,&ts,&m.FromMe,&m.Status);err!=nil{return nil,err};m.Timestamp=time.Unix(ts,0);out=append(out,m)}
+ rows,err:=s.DB.Query(`SELECT id,chat_jid,sender_jid,body,timestamp,from_me,status,raw FROM messages WHERE chat_jid=? ORDER BY timestamp DESC LIMIT ?`,jid,limit);if err!=nil{return nil,err};defer rows.Close();var out []domain.Message
+ for rows.Next(){var m domain.Message;var ts int64;if err:=rows.Scan(&m.ID,&m.ChatJID,&m.SenderJID,&m.Body,&ts,&m.FromMe,&m.Status,&m.Raw);err!=nil{return nil,err};m.Timestamp=time.Unix(ts,0);out=append(out,m)}
  for i,j:=0,len(out)-1;i<j;i,j=i+1,j-1{out[i],out[j]=out[j],out[i]};return out,rows.Err()
 }
 func(s *Store)Search(q string,limit int)([]domain.Message,error){
  q=strings.TrimSpace(q);if q==""{return nil,fmt.Errorf("search query is empty")}
- rows,err:=s.DB.Query(`SELECT id,chat_jid,sender_jid,body,timestamp,from_me,status FROM messages WHERE body LIKE ? ORDER BY timestamp DESC LIMIT ?`,"%"+q+"%",limit);if err!=nil{return nil,err};defer rows.Close();var out []domain.Message
+ rows,err:=s.DB.Query(`SELECT id,chat_jid,sender_jid,body,timestamp,from_me,status,raw FROM messages WHERE body LIKE ? ORDER BY timestamp DESC LIMIT ?`,"%"+q+"%",limit);if err!=nil{return nil,err};defer rows.Close();var out []domain.Message
  for rows.Next(){var m domain.Message;var ts int64;if err:=rows.Scan(&m.ID,&m.ChatJID,&m.SenderJID,&m.Body,&ts,&m.FromMe,&m.Status);err!=nil{return nil,err};m.Timestamp=time.Unix(ts,0);out=append(out,m)};return out,rows.Err()
 }
 func(s *Store)MarkRead(jid string)error{_,err:=s.DB.Exec(`UPDATE chats SET unread=0 WHERE jid=?`,jid);return err}
