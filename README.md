@@ -19,7 +19,7 @@ The installer detects OS/CPU architecture, downloads the matching release, verif
 Pin a release:
 
 ```sh
-WAZZUP_VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/zhravan/wazzup_tui/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/zhravan/wazzup_tui/main/install.sh -o install.sh\nWAZZUP_VERSION=v0.1.0 bash install.sh
 ```
 
 ### From source
