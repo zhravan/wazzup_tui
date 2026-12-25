@@ -16,12 +16,7 @@ import (
  "github.com/zhravan/wazzup_tui/internal/domain"
 )
 
-type Client struct {
- client *whatsmeow.Client
- container *sqlstore.Container
- events chan domain.Message
- once sync.Once
-}
+type Client struct { client *whatsmeow.Client; container *sqlstore.Container; events chan domain.Message; once sync.Once }
 
 func New(ctx context.Context, cfg config.Config) (*Client,error) {
  container,err:=sqlstore.New(ctx,"sqlite3","file:"+cfg.SessionDB+"?_foreign_keys=on&_journal_mode=WAL",nil)
@@ -29,7 +24,7 @@ func New(ctx context.Context, cfg config.Config) (*Client,error) {
  device,err:=container.GetFirstDevice(ctx)
  if err!=nil{_ = container.Close();return nil,err}
  c:=whatsmeow.NewClient(device,nil)
- out:=&Client{client:c,container:container,events:make(chan domain.Message,512)}
+ out:=&Client{client:c,container:container,events:make(chan domain.Message,4096)}
  c.AddEventHandler(func(evt any){
   switch e:=evt.(type){
   case *events.Message:
@@ -37,16 +32,12 @@ func New(ctx context.Context, cfg config.Config) (*Client,error) {
    body:=e.Message.GetConversation()
    if body=="" { body=e.Message.GetExtendedTextMessage().GetText() }
    if body=="" { return }
-   // Never block the protocol callback on UI or database work.
-   select {
-   case out.events<-domain.Message{ID:e.Info.ID,ChatJID:e.Info.Chat.String(),SenderJID:e.Info.Sender.String(),Body:body,Timestamp:e.Info.Timestamp,FromMe:e.Info.IsFromMe,Status:"received"}:
-   default:
-   }
+   // A full buffer applies backpressure rather than silently losing a message.
+   out.events<-domain.Message{ID:e.Info.ID,ChatJID:e.Info.Chat.String(),SenderJID:e.Info.Sender.String(),Body:body,Timestamp:e.Info.Timestamp,FromMe:e.Info.IsFromMe,Status:"received"}
   }
  })
  return out,nil
 }
-
 func (c *Client) Events() <-chan domain.Message { return c.events }
 func (c *Client) Connect(ctx context.Context) error {
  if c.client.Store.ID==nil {
@@ -60,7 +51,7 @@ func (c *Client) Connect(ctx context.Context) error {
     switch evt.Event {
     case "code":
      fmt.Println("\nScan this QR with WhatsApp > Linked Devices > Link a Device")
-     if err:=qrterminal.GenerateHalfBlock(evt.Code,qrterminal.L,os.Stdout);err!=nil{return err}
+     qrterminal.GenerateHalfBlock(evt.Code,qrterminal.L,os.Stdout)
     case "success":
      fmt.Println("WhatsApp linked successfully.")
      return nil
@@ -80,7 +71,4 @@ func (c *Client) SendText(ctx context.Context, chatJID, body string) (string,err
  if err!=nil{return "",err}
  return string(resp.ID),nil
 }
-func (c *Client) Close() error {
- c.once.Do(func(){c.client.Disconnect();_ = c.container.Close();close(c.events)})
- return nil
-}
+func (c *Client) Close() error { c.once.Do(func(){c.client.Disconnect();_ = c.container.Close();close(c.events)});return nil }
