@@ -52,7 +52,8 @@ func (c *Client) DownloadAttachment(ctx context.Context, raw []byte) ([]byte, er
 
 func (c *Client) React(ctx context.Context, chat, sender, messageID, emoji string) error {
  to, err := types.ParseJID(chat); if err != nil { return err }
- from, err := types.ParseJID(sender); if err != nil { return err }
+ from := types.EmptyJID
+ if sender == "me" { if c.client.Store.ID == nil { return fmt.Errorf("WhatsApp account is not connected") }; from = *c.client.Store.ID } else { from, err = types.ParseJID(sender); if err != nil { return err } }
  if strings.TrimSpace(emoji) == "" { return fmt.Errorf("reaction emoji is empty") }
  _, err = c.client.SendMessage(ctx, to, c.client.BuildReaction(to, from, types.MessageID(messageID), emoji))
  return err
