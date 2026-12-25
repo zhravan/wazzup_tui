@@ -1,11 +1,11 @@
 package whatsapp
 
-import (
+import(
  "context"
  "fmt"
  "os"
  "sync"
-
+ "time"
  "github.com/mdp/qrterminal/v3"
  waProto "go.mau.fi/whatsmeow/proto/waE2E"
  "go.mau.fi/whatsmeow"
@@ -15,60 +15,63 @@ import (
  "github.com/zhravan/wazzup_tui/internal/config"
  "github.com/zhravan/wazzup_tui/internal/domain"
 )
-
-type Client struct { client *whatsmeow.Client; container *sqlstore.Container; events chan domain.Message; once sync.Once }
-
-func New(ctx context.Context, cfg config.Config) (*Client,error) {
- container,err:=sqlstore.New(ctx,"sqlite3","file:"+cfg.SessionDB+"?_foreign_keys=on&_journal_mode=WAL",nil)
- if err!=nil{return nil,fmt.Errorf("open WhatsApp session store: %w",err)}
- device,err:=container.GetFirstDevice(ctx)
- if err!=nil{_ = container.Close();return nil,err}
- c:=whatsmeow.NewClient(device,nil)
- out:=&Client{client:c,container:container,events:make(chan domain.Message,4096)}
+type Client struct{client *whatsmeow.Client;container *sqlstore.Container;events chan domain.Event;once sync.Once}
+func New(ctx context.Context,cfg config.Config)(*Client,error){
+ db,err:=sqlstore.New(ctx,"sqlite3","file:"+cfg.SessionDB+"?_foreign_keys=on&_journal_mode=WAL",nil);if err!=nil{return nil,fmt.Errorf("open WhatsApp session store: %w",err)}
+ device,err:=db.GetFirstDevice(ctx);if err!=nil{_ = db.Close();return nil,err}
+ c:=whatsmeow.NewClient(device,nil);out:=&Client{client:c,container:db,events:make(chan domain.Event,8192)}
  c.AddEventHandler(func(evt any){
   switch e:=evt.(type){
   case *events.Message:
-   if e.Message==nil{return}
-   body:=e.Message.GetConversation()
-   if body=="" { body=e.Message.GetExtendedTextMessage().GetText() }
-   if body=="" { return }
-   // A full buffer applies backpressure rather than silently losing a message.
-   out.events<-domain.Message{ID:e.Info.ID,ChatJID:e.Info.Chat.String(),SenderJID:e.Info.Sender.String(),Body:body,Timestamp:e.Info.Timestamp,FromMe:e.Info.IsFromMe,Status:"received"}
+   if e.Message==nil{return};body:=messageText(e.Message);if body==""{return}
+   out.events<-domain.Event{Message:&domain.Message{ID:string(e.Info.ID),ChatJID:e.Info.Chat.String(),SenderJID:e.Info.Sender.String(),Body:body,Timestamp:e.Info.Timestamp,FromMe:e.Info.IsFromMe,Status:"received"}}
+  case *events.HistorySync:
+   if e.Data==nil{return}
+   for _,conv:=range e.Data.GetConversations(){
+    jid:=conv.GetID();out.events<-domain.Event{Chat:&domain.Chat{JID:jid,Name:conv.GetName(),Unread:int(conv.GetUnreadCount())}}
+    for _,entry:=range conv.GetMessages(){web:=entry.GetMessage();if web==nil||web.GetKey()==nil{continue};key:=web.GetKey();body:=messageText(web.GetMessage());if body==""{continue};sender:=key.GetParticipant();if sender==""{sender=jid};out.events<-domain.Event{Message:&domain.Message{ID:key.GetID(),ChatJID:jid,SenderJID:sender,Body:body,Timestamp:time.Unix(int64(web.GetMessageTimestamp()),0),FromMe:key.GetFromMe(),Status:"received"}}}
+   }
+  case *events.Receipt:
+   status:=string(e.Type);for _,id:=range e.MessageIDs{out.events<-domain.Event{ReceiptIDs:[]string{string(id)},ReceiptChat:e.Chat.String(),ReceiptSender:e.Sender.String(),ReceiptStatus:status}}
+  case *events.Connected:
+   go func(){contacts,err:=c.Store.Contacts.GetAllContacts(context.Background());if err!=nil{return};for jid,contact:=range contacts{name:=contact.FullName;if name==""{name=contact.PushName};out.events<-domain.Event{Chat:&domain.Chat{JID:jid.String(),Name:name}}}}()
   }
  })
  return out,nil
 }
-func (c *Client) Events() <-chan domain.Message { return c.events }
-func (c *Client) Connect(ctx context.Context) error {
- if c.client.Store.ID==nil {
-  qr,err:=c.client.GetQRChannel(ctx);if err!=nil{return err}
-  if err=c.client.Connect();err!=nil{return err}
-  for {
-   select {
-   case <-ctx.Done(): c.client.Disconnect();return ctx.Err()
-   case evt,ok:=<-qr:
-    if !ok{return nil}
-    switch evt.Event {
-    case "code":
-     fmt.Println("\nScan this QR with WhatsApp > Linked Devices > Link a Device")
-     qrterminal.GenerateHalfBlock(evt.Code,qrterminal.L,os.Stdout)
-    case "success":
-     fmt.Println("WhatsApp linked successfully.")
-     return nil
-    case "timeout":
-     fmt.Println("QR expired; waiting for a new code...")
-    case "err":
-     return fmt.Errorf("WhatsApp QR pairing failed")
-    }
-   }
-  }
+func messageText(m *waProto.Message)string{
+ if m==nil{return ""}
+ if v:=m.GetConversation();v!=""{return v}
+ if v:=m.GetExtendedTextMessage().GetText();v!=""{return v}
+ if v:=m.GetImageMessage().GetCaption();v!=""{return "[image] "+v}
+ if v:=m.GetVideoMessage().GetCaption();v!=""{return "[video] "+v}
+ if v:=m.GetDocumentMessage().GetCaption();v!=""{return "[document] "+v}
+ if m.GetImageMessage()!=nil{return "[image attachment]"}
+ if m.GetVideoMessage()!=nil{return "[video attachment]"}
+ if m.GetAudioMessage()!=nil{return "[audio attachment]"}
+ if m.GetDocumentMessage()!=nil{return "[document attachment]"}
+ if m.GetStickerMessage()!=nil{return "[sticker]"}
+ return ""
+}
+func(c *Client)Events()<-chan domain.Event{return c.events}
+func(c *Client)IsLoggedIn()bool{return c.client.Store.ID!=nil}
+func(c *Client)Connect(ctx context.Context)error{
+ if !c.IsLoggedIn(){
+  qr,err:=c.client.GetQRChannel(ctx);if err!=nil{return err};if err=c.client.Connect();err!=nil{return err}
+  for{select{case<-ctx.Done():c.client.Disconnect();return ctx.Err();case evt,ok:=<-qr:if !ok{return nil};switch evt.Event{
+   case "code":fmt.Println("\nScan with WhatsApp > Linked Devices > Link a Device");qrterminal.GenerateHalfBlock(evt.Code,qrterminal.L,os.Stdout)
+   case "success":fmt.Println("WhatsApp linked successfully; waiting for connection.")
+   case "timeout":fmt.Println("QR expired; waiting for refresh...")
+   case "err":return fmt.Errorf("WhatsApp QR pairing failed")
+  }}}
  }
  return c.client.Connect()
 }
-func (c *Client) SendText(ctx context.Context, chatJID, body string) (string,error) {
- jid,err:=types.ParseJID(chatJID);if err!=nil{return "",err}
- resp,err:=c.client.SendMessage(ctx,jid,&waProto.Message{Conversation:&body})
- if err!=nil{return "",err}
- return string(resp.ID),nil
+func(c *Client)SendText(ctx context.Context,jid,body string)(string,error){to,err:=types.ParseJID(jid);if err!=nil{return "",err};resp,err:=c.client.SendMessage(ctx,to,&waProto.Message{Conversation:&body});if err!=nil{return "",err};return string(resp.ID),nil}
+func(c *Client)MarkRead(ctx context.Context,chat,sender string,ids []string,at time.Time)error{
+ to,err:=types.ParseJID(chat);if err!=nil{return err};from:=types.EmptyJID;if sender!=""{from,err=types.ParseJID(sender);if err!=nil{return err}}
+ parsed:=make([]types.MessageID,0,len(ids));for _,id:=range ids{parsed=append(parsed,types.MessageID(id))}
+ return c.client.MarkRead(ctx,parsed,at,to,from)
 }
-func (c *Client) Close() error { c.once.Do(func(){c.client.Disconnect();_ = c.container.Close();close(c.events)});return nil }
+func(c *Client)Logout(ctx context.Context)error{return c.client.Logout(ctx)}
+func(c *Client)Close()error{c.once.Do(func(){c.client.Disconnect();_ = c.container.Close();close(c.events)});return nil}
