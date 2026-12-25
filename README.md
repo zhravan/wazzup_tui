@@ -1,0 +1,101 @@
+# Wazzup TUI
+
+A local-first, keyboard-driven WhatsApp companion for the terminal, written in Go.
+
+> Wazzup uses whatsmeow, an unofficial WhatsApp Web multi-device protocol implementation. It is not affiliated with or endorsed by WhatsApp/Meta. Protocol changes may break compatibility. Use a test account if possible and follow WhatsApp's terms.
+
+## Install
+
+### macOS / Linux
+
+Install the latest published release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zhravan/wazzup_tui/main/install.sh | bash
+```
+
+The installer detects OS/CPU architecture, downloads the matching release, verifies SHA-256, and installs to `~/.local/bin`. Ensure that directory is on PATH.
+
+Pin a release:
+
+```sh
+WAZZUP_VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/zhravan/wazzup_tui/main/install.sh | bash
+```
+
+### From source
+
+Requires Go 1.26+ and a C toolchain for SQLite:
+
+```sh
+go install github.com/zhravan/wazzup_tui/cmd/wazzup@latest
+```
+
+Or:
+
+```sh
+git clone https://github.com/zhravan/wazzup_tui.git
+cd wazzup_tui
+make install
+```
+
+## First run
+
+```sh
+wazzup
+```
+
+Scan the QR shown in the terminal using WhatsApp > Linked Devices > Link a Device. The linked-device session is stored locally and reused on later launches.
+
+## CLI
+
+- `wazzup` — open terminal inbox
+- `wazzup --status` — inspect local data/session presence
+- `wazzup --search "phrase"` — search locally synchronized messages
+- `wazzup --archived` — open archived conversations
+- `wazzup --logout` — unlink this companion device
+- `wazzup --version` — print build version
+
+## Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| j / ↓, k / ↑ | Navigate inbox |
+| Enter | Open chat / send message |
+| / | Search local messages |
+| p | Pin selected chat |
+| a | Archive selected chat |
+| v | Toggle archived inbox |
+| Esc | Go back / clear results |
+| q | Quit |
+
+## Features
+
+- QR linked-device pairing and persistent session store
+- Live text messages and initial/history sync events
+- Contact names and conversation metadata from history sync
+- Local SQLite message cache and full-text search
+- Read receipts and delivery/read status updates
+- Pin/archive and unread counters
+- Text message sending
+- Linux/macOS release binaries, Windows CLI zip
+- SHA-256 verified installer
+- CI tests, builds and verifies `go install`
+
+## Data and privacy
+
+Application data is stored under the OS user config directory in `wazzup/` (override with `WAZZUP_DATA_DIR`). The directory contains message history and a sensitive WhatsApp session database. Restrict access to it. Never commit or share session files. Local message search does not upload content to a Wazzup server.
+
+## Releases
+
+Push a semantic version tag such as `v0.1.0`. GitHub Actions builds binaries for Linux amd64/arm64, macOS amd64/arm64 and Windows amd64, generates checksums and publishes a GitHub Release.
+
+## Development
+
+```sh
+go test ./...
+go build ./cmd/wazzup
+```
+
+## License
+
+MIT.
