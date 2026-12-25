@@ -31,6 +31,7 @@ type messagesMsg []domain.Message
 type searchMsg []domain.Message
 type incomingMsg domain.Event
 type errMsg error
+type statusMsg string
 
 func Run(ctx context.Context, a *app.Application, archived bool) error {
  if err := a.Start(ctx); err != nil { return fmt.Errorf("WhatsApp connection: %w", err) }
@@ -79,8 +80,28 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
    case "backspace": if len(m.input)>0 { m.input=m.input[:len(m.input)-1] }
    case "enter":
     if strings.TrimSpace(m.input)!="" {
-     body,jid:=m.input,m.active; m.input=""
-     return m,func() tea.Msg { if e:=m.app.Send(m.ctx,jid,body); e!=nil{return errMsg(e)}; v,e:=m.app.Messages(jid); if e!=nil{return errMsg(e)}; return messagesMsg(v) }
+     body,jid:=strings.TrimSpace(m.input),m.active; m.input=""
+     return m,func() tea.Msg {
+      var e error
+      switch {
+      case strings.HasPrefix(body,"/file "):
+       e=m.app.SendFile(m.ctx,jid,strings.Trim(strings.TrimSpace(strings.TrimPrefix(body,"/file ")),"\""),"")
+      case strings.HasPrefix(body,"/react "):
+       msgs,loadErr:=m.app.Messages(jid);if loadErr!=nil{return errMsg(loadErr)}
+       if len(msgs)==0{return errMsg(fmt.Errorf("no message to react to"))}
+       e=m.app.React(m.ctx,jid,msgs[len(msgs)-1],strings.TrimSpace(strings.TrimPrefix(body,"/react ")))
+      case body=="/download":
+       msgs,loadErr:=m.app.Messages(jid);if loadErr!=nil{return errMsg(loadErr)}
+       var path string
+       for i:=len(msgs)-1;i>=0;i-- { if len(msgs[i].Raw)>0 { path,e=m.app.Download(m.ctx,msgs[i]);break } }
+       if path==""&&e==nil { e=fmt.Errorf("no downloadable attachment in this chat") }
+       if e==nil { return statusMsg("Downloaded to "+path) }
+      default:
+       e=m.app.Send(m.ctx,jid,body)
+      }
+      if e!=nil{return errMsg(e)}
+      v,e:=m.app.Messages(jid);if e!=nil{return errMsg(e)};return messagesMsg(v)
+     }
     }
    default: if v.Type==tea.KeyRunes { m.input+=string(v.Runes) }
    }
@@ -116,6 +137,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
    return m,loadChats(m.app,m.showArchived)
   }
   if len(e.ReceiptIDs)>0 { for _,id:=range e.ReceiptIDs { if err:=m.app.SaveReceipt(e.ReceiptChat,id,e.ReceiptStatus);err!=nil{m.err=err} } }
+ case statusMsg: m.status=string(v);m.err=nil
  case errMsg: m.err=error(v);m.status="Action failed"
  }
  return m,nil
@@ -137,6 +159,6 @@ func (m model) View() string {
  }
  b.WriteString("\n"+m.active+"  ·  esc back\n\n")
  for _,msg:=range m.messages { who:=msg.SenderJID;if msg.FromMe{who="you"};b.WriteString(fmt.Sprintf("%s  %s  %s\n",msg.Timestamp.Format("15:04"),who,msg.Body)) }
- b.WriteString("\n> "+m.input+"▌\n\nEnter send · Esc back · q quit")
+ b.WriteString("\n> "+m.input+"▌\n\nEnter send · /file PATH · /react EMOJI · /download · Esc back")
  return b.String()
 }
