@@ -19,6 +19,7 @@ type Message struct {
  Timestamp time.Time
  FromMe bool
  Status string
+ Raw []byte
 }
 type Event struct {
  Chat *Chat
