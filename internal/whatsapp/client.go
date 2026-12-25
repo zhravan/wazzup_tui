@@ -7,6 +7,7 @@ import(
  "sync"
  "time"
  "github.com/mdp/qrterminal/v3"
+ "google.golang.org/protobuf/proto"
  waProto "go.mau.fi/whatsmeow/proto/waE2E"
  "go.mau.fi/whatsmeow"
  "go.mau.fi/whatsmeow/store/sqlstore"
@@ -24,12 +25,13 @@ func New(ctx context.Context,cfg config.Config)(*Client,error){
   switch e:=evt.(type){
   case *events.Message:
    if e.Message==nil{return};body:=messageText(e.Message);if body==""{return}
-   out.events<-domain.Event{Message:&domain.Message{ID:string(e.Info.ID),ChatJID:e.Info.Chat.String(),SenderJID:e.Info.Sender.String(),Body:body,Timestamp:e.Info.Timestamp,FromMe:e.Info.IsFromMe,Status:"received"}}
+   raw,_:=proto.Marshal(e.Message)
+   out.events<-domain.Event{Message:&domain.Message{ID:string(e.Info.ID),ChatJID:e.Info.Chat.String(),SenderJID:e.Info.Sender.String(),Body:body,Timestamp:e.Info.Timestamp,FromMe:e.Info.IsFromMe,Status:"received",Raw:raw}}
   case *events.HistorySync:
    if e.Data==nil{return}
    for _,conv:=range e.Data.GetConversations(){
     jid:=conv.GetID();out.events<-domain.Event{Chat:&domain.Chat{JID:jid,Name:conv.GetName(),Unread:int(conv.GetUnreadCount())}}
-    for _,entry:=range conv.GetMessages(){web:=entry.GetMessage();if web==nil||web.GetKey()==nil{continue};key:=web.GetKey();body:=messageText(web.GetMessage());if body==""{continue};sender:=key.GetParticipant();if sender==""{sender=jid};out.events<-domain.Event{Message:&domain.Message{ID:key.GetID(),ChatJID:jid,SenderJID:sender,Body:body,Timestamp:time.Unix(int64(web.GetMessageTimestamp()),0),FromMe:key.GetFromMe(),Status:"received"}}}
+    for _,entry:=range conv.GetMessages(){web:=entry.GetMessage();if web==nil||web.GetKey()==nil{continue};key:=web.GetKey();body:=messageText(web.GetMessage());if body==""{continue};raw,_:=proto.Marshal(web.GetMessage());sender:=key.GetParticipant();if sender==""{sender=jid};out.events<-domain.Event{Message:&domain.Message{ID:key.GetID(),ChatJID:jid,SenderJID:sender,Body:body,Timestamp:time.Unix(int64(web.GetMessageTimestamp()),0),FromMe:key.GetFromMe(),Status:"received",Raw:raw}}}
    }
   case *events.Receipt:
    status:=string(e.Type);for _,id:=range e.MessageIDs{out.events<-domain.Event{ReceiptIDs:[]string{string(id)},ReceiptChat:e.Chat.String(),ReceiptSender:e.Sender.String(),ReceiptStatus:status}}
