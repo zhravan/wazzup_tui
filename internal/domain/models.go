@@ -8,8 +8,9 @@ type Chat struct {
  LastMessage string
  LastMessageAt time.Time
  Unread int
+ Archived bool
+ Pinned bool
 }
-
 type Message struct {
  ID string
  ChatJID string
@@ -18,4 +19,12 @@ type Message struct {
  Timestamp time.Time
  FromMe bool
  Status string
+}
+type Event struct {
+ Chat *Chat
+ Message *Message
+ ReceiptIDs []string
+ ReceiptChat string
+ ReceiptSender string
+ ReceiptStatus string
 }
