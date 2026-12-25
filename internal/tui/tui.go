@@ -93,8 +93,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
       case body=="/download":
        msgs,loadErr:=m.app.Messages(jid);if loadErr!=nil{return errMsg(loadErr)}
        var path string
-       for i:=len(msgs)-1;i>=0;i-- { if len(msgs[i].Raw)>0 { path,e=m.app.Download(m.ctx,msgs[i]);break } }
-       if path==""&&e==nil { e=fmt.Errorf("no downloadable attachment in this chat") }
+       var lastErr error
+       for i:=len(msgs)-1;i>=0;i-- { if len(msgs[i].Raw)>0 { path,lastErr=m.app.Download(m.ctx,msgs[i]);if lastErr==nil { break } } }
+       if path=="" { e=fmt.Errorf("no downloadable attachment found: %v",lastErr) }
        if e==nil { return statusMsg("Downloaded to "+path) }
       default:
        e=m.app.Send(m.ctx,jid,body)
