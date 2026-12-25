@@ -50,7 +50,6 @@ func (m model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
   case "enter":if m.active==""&&len(m.chats)>0{m.active=m.chats[m.selected].JID;return m,loadMessages(m.app,m.active)}
   case "esc":m.active="";m.input=""
   case "backspace":if len(m.input)>0{m.input=m.input[:len(m.input)-1]}
-  case "enter": 
   default:
    if m.active!="" {if v.Type==tea.KeyRunes{m.input+=string(v.Runes)}}
   }
