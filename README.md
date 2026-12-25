@@ -73,7 +73,7 @@ Scan the QR shown in the terminal using WhatsApp > Linked Devices > Link a Devic
 - QR linked-device pairing and persistent session store
 - Live text messages and initial/history sync events
 - Contact names and conversation metadata from history sync
-- Local SQLite message cache and full-text search
+- Local SQLite message cache and local message search
 - Read receipts and delivery/read status updates
 - Pin/archive and unread counters
 - Text message sending
