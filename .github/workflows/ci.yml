@@ -7,17 +7,33 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
+  test-build-install:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26.x'
+          go-version: "1.26.x"
           cache: true
-      - name: Resolve and verify modules
+      - name: Resolve dependencies
         run: go mod tidy
-      - name: Test
+      - name: Format Go source
+        run: gofmt -w .
+      - name: Unit tests
         run: go test ./...
-      - name: Build
-        run: go build ./cmd/wazzup
+      - name: Build CLI
+        run: |
+          mkdir -p dist
+          go build -trimpath -o dist/wazzup ./cmd/wazzup
+      - name: Install CLI using go install
+        env:
+          GOBIN: ${{ runner.temp }}/bin
+        run: |
+          mkdir -p "$GOBIN"
+          go install -ldflags "-X main.version=ci" ./cmd/wazzup
+          "$GOBIN/wazzup" --version
+          "$GOBIN/wazzup" --help
+      - name: Smoke test local status
+        env:
+          WAZZUP_DATA_DIR: ${{ runner.temp }}/wazzup-test
+        run: ./dist/wazzup --status
