@@ -2,15 +2,13 @@
 
 ## chats
 
-One row per chat JID. Stores a local display label, last known message preview/time and unread count.
+One row per chat JID. Stores the display label, last message preview/time, unread count and local pinned/archived flags.
 
 ## messages
 
-One row per message, keyed by (chat_jid, message_id). Stores sender JID, text body, protocol timestamp, direction and local delivery state.
+One row per message, keyed by (chat_jid, message_id). Stores sender JID, text or attachment placeholder, protocol timestamp, direction and delivery/read state.
 
-## messages_fts
-
-SQLite FTS5 index for local text search. It is a local index, not a WhatsApp server search.
+Message search uses parameterized SQLite LIKE queries over locally cached message bodies. It is intentionally local and does not upload content to a server.
 
 ## WhatsApp session store
 
