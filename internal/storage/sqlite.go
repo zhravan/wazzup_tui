@@ -30,6 +30,7 @@ func(s *Store)SaveMessage(m domain.Message)error{
  tx,err:=s.DB.Begin();if err!=nil{return err};defer tx.Rollback()
  res,err:=tx.Exec(`INSERT INTO messages(id,chat_jid,sender_jid,body,timestamp,from_me,status) VALUES(?,?,?,?,?,?,?) ON CONFLICT(chat_jid,id) DO NOTHING`,m.ID,m.ChatJID,m.SenderJID,m.Body,m.Timestamp.Unix(),m.FromMe,m.Status);if err!=nil{return err}
  n,_:=res.RowsAffected()
+ if n==0{return tx.Commit()}
  unread:=0;if !m.FromMe{unread=1}
  _,err=tx.Exec(`INSERT INTO chats(jid,last_message,last_message_at,unread) VALUES(?,?,?,?) ON CONFLICT(jid) DO UPDATE SET last_message=CASE WHEN excluded.last_message_at>=chats.last_message_at THEN excluded.last_message ELSE chats.last_message END,last_message_at=MAX(chats.last_message_at,excluded.last_message_at),unread=chats.unread+?`,m.ChatJID,m.Body,m.Timestamp.Unix(),unread,unread);if err!=nil{return err}
  return tx.Commit()
