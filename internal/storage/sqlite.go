@@ -49,7 +49,7 @@ func(s *Store)Messages(jid string,limit int)([]domain.Message,error){
 func(s *Store)Search(q string,limit int)([]domain.Message,error){
  q=strings.TrimSpace(q);if q==""{return nil,fmt.Errorf("search query is empty")}
  rows,err:=s.DB.Query(`SELECT id,chat_jid,sender_jid,body,timestamp,from_me,status,raw FROM messages WHERE body LIKE ? ORDER BY timestamp DESC LIMIT ?`,"%"+q+"%",limit);if err!=nil{return nil,err};defer rows.Close();var out []domain.Message
- for rows.Next(){var m domain.Message;var ts int64;if err:=rows.Scan(&m.ID,&m.ChatJID,&m.SenderJID,&m.Body,&ts,&m.FromMe,&m.Status);err!=nil{return nil,err};m.Timestamp=time.Unix(ts,0);out=append(out,m)};return out,rows.Err()
+ for rows.Next(){var m domain.Message;var ts int64;if err:=rows.Scan(&m.ID,&m.ChatJID,&m.SenderJID,&m.Body,&ts,&m.FromMe,&m.Status,&m.Raw);err!=nil{return nil,err};m.Timestamp=time.Unix(ts,0);out=append(out,m)};return out,rows.Err()
 }
 func(s *Store)MarkRead(jid string)error{_,err:=s.DB.Exec(`UPDATE chats SET unread=0 WHERE jid=?`,jid);return err}
 func(s *Store)SetArchived(jid string,v bool)error{_,err:=s.DB.Exec(`UPDATE chats SET archived=? WHERE jid=?`,v,jid);return err}
