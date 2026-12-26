@@ -71,17 +71,40 @@ if ! download "$BASE/checksums.txt" "$TMP/checksums.txt"; then
   exit 1
 fi
 
-EXPECTED="$(awk -v f="$ASSET" '$2==f || $2=="*"f {print $1}' "$TMP/checksums.txt")"
+# Normalize CRLF and accept both sha256sum's text and binary filename markers.
+EXPECTED="$(tr -d '\r' < "$TMP/checksums.txt" | awk -v f="$ASSET" '$2==f || $2=="*"f {print tolower($1); exit}')"
 if [ -z "$EXPECTED" ]; then
-  echo "Checksum entry not found for $ASSET" >&2
+  echo "Checksum entry not found for $ASSET in the release checksum file." >&2
+  echo "Available entries:" >&2
+  cat "$TMP/checksums.txt" >&2
+  exit 1
+fi
+if ! printf '%s' "$EXPECTED" | grep -Eq '^[a-f0-9]{64}
+tar -xzf "$TMP/$ASSET" -C "$TMP"
+install -m 0755 "$TMP/wazzup" "$INSTALL_DIR/wazzup"
+echo "Installed release $VERSION to $INSTALL_DIR/wazzup"
+
+case ":$PATH:" in
+  *":$INSTALL_DIR:"*) ;;
+  *) echo "Add this to your shell profile: export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
+esac
+echo "Run: wazzup"
+; then
+  echo "Invalid SHA-256 checksum entry for $ASSET: $EXPECTED" >&2
   exit 1
 fi
 if command -v sha256sum >/dev/null 2>&1; then
-  ACTUAL="$(sha256sum "$TMP/$ASSET" | awk '{print $1}')"
+  ACTUAL="$(sha256sum "$TMP/$ASSET" | awk '{print tolower($1)}')"
 else
-  ACTUAL="$(shasum -a 256 "$TMP/$ASSET" | awk '{print $1}')"
+  ACTUAL="$(shasum -a 256 "$TMP/$ASSET" | awk '{print tolower($1)}')"
 fi
-[ "$EXPECTED" = "$ACTUAL" ] || { echo "Checksum verification failed." >&2; exit 1; }
+if [ "$EXPECTED" != "$ACTUAL" ]; then
+  echo "Checksum verification failed for $ASSET ($GOOS/$GOARCH)." >&2
+  echo "Expected: $EXPECTED" >&2
+  echo "Actual:   $ACTUAL" >&2
+  echo "The release asset and checksum file may be out of sync. Please retry shortly or report these values." >&2
+  exit 1
+fi
 
 tar -xzf "$TMP/$ASSET" -C "$TMP"
 install -m 0755 "$TMP/wazzup" "$INSTALL_DIR/wazzup"
