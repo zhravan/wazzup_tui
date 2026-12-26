@@ -136,8 +136,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+c","q": return m,tea.Quit
 		case "?": m.showHelp=true
 		case "/": m.searching=true;m.query="";m.results=nil
-		case "j","down": if m.selected<len(m.chats)-1 {m.selected++}
-		case "k","up": if m.selected>0 {m.selected--}
+		case "j","down":
+			if len(m.results)>0 { if m.selected<len(m.results)-1 {m.selected++} } else if m.selected<len(m.chats)-1 {m.selected++}
+		case "k","up":
+			if len(m.results)>0 { if m.selected>0 {m.selected--} } else if m.selected>0 {m.selected--}
+		case "esc":
+			if len(m.results)>0 {m.results=nil;m.selected=0;m.status="Connected"}
 		case "g": m.selected=0
 		case "G": if len(m.chats)>0 {m.selected=len(m.chats)-1}
 		case "enter":
