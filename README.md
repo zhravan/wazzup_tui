@@ -77,7 +77,7 @@ Scan the QR shown in the terminal using WhatsApp > Linked Devices > Link a Devic
 - Read receipts and delivery/read status updates
 - Pin/archive and unread counters
 - Text message sending
-- Linux/macOS release binaries, Windows CLI zip
+- Linux amd64/arm64 and macOS arm64 release binaries
 - SHA-256 verified installer
 - CI tests, builds and verifies `go install`
 
@@ -87,7 +87,7 @@ Application data is stored under the OS user config directory in `wazzup/` (over
 
 ## Releases
 
-Push a semantic version tag such as `v0.1.0`. GitHub Actions builds binaries for Linux amd64/arm64, macOS amd64/arm64 and Windows amd64, generates checksums and publishes a GitHub Release.
+Push a semantic version tag such as `v0.1.0`. GitHub Actions builds binaries for Linux amd64/arm64 and macOS arm64, generates checksums and publishes a GitHub Release.
 
 ## Development
 
