@@ -202,8 +202,8 @@ func (m model) renderWorkspace() string {
 		"  "+style().Foreground(muted).Render("WHATSAPP WORKSPACE")+
 		style().Foreground(accent).Render("  ● ")+style().Foreground(subtle).Render(m.status)
 	if m.err!=nil {header=style().Foreground(lipgloss.Color("#FF7777")).Render("! "+m.err.Error())}
-	railW:=clamp(w/3,27,38)
-	if w<90 {railW=clamp(w/3,24,32)}
+	railW:=min(max(w/3,27),38)
+	if w<90 {railW=min(max(w/3,24),32)}
 	side:=m.renderChatRail(railW,max(5,h-7))
 	mainW:=w-railW-3
 	main:=""
