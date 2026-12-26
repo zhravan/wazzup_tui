@@ -63,17 +63,18 @@ The inbox is two columns: conversations on the left, the open chat on the right.
 |---|---|
 | ← / → | Switch between the chat list and the message pane |
 | Tab / Shift+Tab | Cycle chats, messages, and the composer |
-| ↑ / ↓ | Move chats, or scroll messages, depending on the focused pane |
+| ↑ / ↓ | Move chats, or select a message, depending on the focused pane |
 | Page Up / Page Down | Scroll messages by a page |
 | Type | Write a message |
-| Enter | Send, or start writing from the chat list |
+| Enter | Send, start writing from the chat list, or reply to the selected message |
+| e | Reply to the selected message |
 | Esc | Clear the message box or return to the chat list |
 | Ctrl+N | Start a new chat from contacts |
 | / or Ctrl+F | Find a chat by name |
 | ? or F1 | Help |
 | F4 | Search message text |
-| p / d / o | Preview, download, or open the latest attachment in the open chat |
-| /react or r | Pick an emoji and react to the latest message |
+| p / d / o | Preview, download, or open the selected message attachment |
+| /react or r | Pick an emoji and react to the selected message |
 | Ctrl+P | Pin or unpin the selected chat |
 | Ctrl+A | Archive the selected chat |
 | F2 | Show or hide archived chats |

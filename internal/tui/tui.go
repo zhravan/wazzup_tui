@@ -41,6 +41,7 @@ type model struct {
 	showStarred    bool
 	messageScroll  int
 	focusMessageID string
+	replyToID      string
 	showHelp       bool
 	previewing     bool
 	preview        domain.Attachment
@@ -191,9 +192,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case messagesMsg:
 		if v.jid == m.active {
+			prevLatest := ""
+			if len(m.messages) > 0 {
+				prevLatest = m.messages[len(m.messages)-1].ID
+			}
+			following := m.focusMessageID == "" || m.focusMessageID == prevLatest
 			m.messages = v.messages
-			m.messageScroll = 0
-			if m.focusMessageID != "" {
+			if following {
+				m.messageScroll = 0
+				if m.focus == focusMessages && len(m.messages) > 0 {
+					m.focusMessageID = m.messages[len(m.messages)-1].ID
+				}
+			} else if m.focusMessageID != "" {
 				m = m.scrollToMessage(m.focusMessageID)
 			}
 		}
@@ -290,17 +300,18 @@ func (m model) handleKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "right":
 		if m.active != "" {
 			m.focus = focusMessages
+			m = m.ensureMessageSelected()
 		}
 		return m, nil
 	case "up":
 		if m.focus == focusMessages || m.focus == focusComposer {
 			m.focus = focusMessages
-			return m.scrollMessages(1), nil
+			return m.moveMessageSelection(-1), nil
 		}
 		return m.moveSelection(-1)
 	case "down":
 		if m.focus == focusMessages {
-			return m.scrollMessages(-1), nil
+			return m.moveMessageSelection(1), nil
 		}
 		if m.focus == focusComposer {
 			m.focus = focusMessages
@@ -388,6 +399,15 @@ func (m model) handleKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.results = nil
 		m.filter = ""
 		return m, loadChats(m.app, false)
+	case "e":
+		if m.focus == focusMessages {
+			return m.startReply()
+		}
+		if text := typedText(v); text != "" && m.active != "" {
+			m.focus = focusComposer
+			m.input += text
+		}
+		return m, nil
 	case "r":
 		if m.focus == focusMessages {
 			return m.startReact()
@@ -423,6 +443,11 @@ func (m model) handleKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.input = ""
 			return m, nil
 		}
+		if m.replyToID != "" {
+			m.replyToID = ""
+			m.status = "Connected"
+			return m, nil
+		}
 		m.focus = focusChats
 		return m, nil
 	case "backspace":
@@ -437,16 +462,21 @@ func (m model) handleKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.focus = focusComposer
 			return m, nil
 		}
+		if m.focus == focusMessages && strings.TrimSpace(m.input) == "" {
+			return m.startReply()
+		}
 		if m.active != "" && strings.TrimSpace(m.input) != "" {
 			body, jid := strings.TrimSpace(m.input), m.active
 			if body == "/react" {
 				m.input = ""
 				return m.startReact()
 			}
+			reply, _ := m.replyTarget()
 			m.input = ""
+			m.replyToID = ""
 			m.focus = focusComposer
 			m.messageScroll = 0
-			return m, m.sendCmd(jid, body)
+			return m, m.sendCmd(jid, body, reply)
 		}
 		m.focus = focusComposer
 		return m, nil
@@ -622,14 +652,9 @@ func (m model) sendReaction(emoji string) (tea.Model, tea.Cmd) {
 		if len(msgs) == 0 {
 			return errMsg(fmt.Errorf("no message to react to"))
 		}
-		target := msgs[len(msgs)-1]
-		if m.focusMessageID != "" {
-			for _, msg := range msgs {
-				if msg.ID == m.focusMessageID {
-					target = msg
-					break
-				}
-			}
+		target, ok := pickTargetMessage(msgs, m.focusMessageID)
+		if !ok {
+			return errMsg(fmt.Errorf("no message to react to"))
 		}
 		if err := m.app.React(m.ctx, jid, target, emoji); err != nil {
 			return errMsg(err)
@@ -725,6 +750,69 @@ func (m model) messagePage() int {
 	return max(4, m.bodyHeight()-4)
 }
 
+func (m model) ensureMessageSelected() model {
+	if m.focusMessageID != "" {
+		if _, ok := pickTargetMessage(m.messages, m.focusMessageID); ok {
+			return m
+		}
+	}
+	if len(m.messages) == 0 {
+		m.focusMessageID = ""
+		return m
+	}
+	m.focusMessageID = m.messages[len(m.messages)-1].ID
+	return m
+}
+
+func (m model) selectedMessageIndex() int {
+	if m.focusMessageID == "" {
+		return len(m.messages) - 1
+	}
+	for i, msg := range m.messages {
+		if msg.ID == m.focusMessageID {
+			return i
+		}
+	}
+	return len(m.messages) - 1
+}
+
+func (m model) moveMessageSelection(delta int) model {
+	m = m.ensureMessageSelected()
+	if len(m.messages) == 0 {
+		return m
+	}
+	idx := m.selectedMessageIndex() + delta
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(m.messages) {
+		idx = len(m.messages) - 1
+	}
+	m.focusMessageID = m.messages[idx].ID
+	return m.scrollToMessage(m.focusMessageID)
+}
+
+func (m model) startReply() (tea.Model, tea.Cmd) {
+	m = m.ensureMessageSelected()
+	msg, ok := pickTargetMessage(m.messages, m.focusMessageID)
+	if !ok {
+		m.status = "No message to reply to"
+		return m, nil
+	}
+	m.replyToID = msg.ID
+	m.focusMessageID = msg.ID
+	m.focus = focusComposer
+	m.status = "Replying to " + cut(oneLine(msg.Body), 28)
+	return m, nil
+}
+
+func (m model) replyTarget() (domain.Message, bool) {
+	if m.replyToID == "" {
+		return domain.Message{}, false
+	}
+	return pickTargetMessage(m.messages, m.replyToID)
+}
+
 func (m model) scrollToMessage(id string) model {
 	target := -1
 	for i, msg := range m.messages {
@@ -799,7 +887,8 @@ func (m model) archiveSelected() (tea.Model, tea.Cmd) {
 	return m, loadChats(m.app, m.showArchived)
 }
 
-func (m model) sendCmd(jid, body string) tea.Cmd {
+func (m model) sendCmd(jid, body string, reply domain.Message) tea.Cmd {
+	targetID := m.focusMessageID
 	return func() tea.Msg {
 		var e error
 		switch {
@@ -810,16 +899,17 @@ func (m model) sendCmd(jid, body string) tea.Cmd {
 			if loadErr != nil {
 				return errMsg(loadErr)
 			}
-			if len(msgs) == 0 {
+			target, ok := pickTargetMessage(msgs, targetID)
+			if !ok {
 				return errMsg(fmt.Errorf("no message to react to"))
 			}
-			e = m.app.React(m.ctx, jid, msgs[len(msgs)-1], strings.TrimSpace(strings.TrimPrefix(body, "/react ")))
+			e = m.app.React(m.ctx, jid, target, strings.TrimSpace(strings.TrimPrefix(body, "/react ")))
 		case body == "/download" || body == "/open":
 			msgs, loadErr := m.app.Messages(jid)
 			if loadErr != nil {
 				return errMsg(loadErr)
 			}
-			msg, ok := latestAttachmentMessage(m.app, msgs)
+			msg, ok := targetAttachmentMessage(m.app, msgs, targetID)
 			if !ok {
 				return errMsg(fmt.Errorf("no downloadable attachment found"))
 			}
@@ -836,7 +926,11 @@ func (m model) sendCmd(jid, body string) tea.Cmd {
 				}
 			}
 		default:
-			e = m.app.Send(m.ctx, jid, body)
+			if reply.ID != "" {
+				e = m.app.Reply(m.ctx, jid, body, reply)
+			} else {
+				e = m.app.Send(m.ctx, jid, body)
+			}
 		}
 		if e != nil {
 			return errMsg(e)
@@ -1020,8 +1114,9 @@ func (m model) openSelected() (tea.Model, tea.Cmd) {
 	}
 	if len(m.results) > 0 {
 		m.focusMessageID = m.results[clamp(m.selected, len(m.results))].ID
-	} else {
+	} else if m.active != jid {
 		m.focusMessageID = ""
+		m.replyToID = ""
 	}
 	if m.active == jid {
 		if m.focusMessageID != "" && len(m.messages) > 0 {
@@ -1066,9 +1161,13 @@ func (m model) openNewChat() (tea.Model, tea.Cmd) {
 }
 
 func (m model) attachmentAction(key string) (tea.Model, tea.Cmd) {
-	msg, ok := latestAttachmentMessage(m.app, m.messages)
+	msg, ok := targetAttachmentMessage(m.app, m.messages, m.focusMessageID)
 	if !ok {
-		m.status = "No attachment in this chat"
+		if m.focusMessageID != "" {
+			m.status = "Selected message has no attachment"
+		} else {
+			m.status = "No attachment in this chat"
+		}
 		return m, nil
 	}
 	if key == "p" {
@@ -1104,15 +1203,40 @@ func (m model) attachmentAction(key string) (tea.Model, tea.Cmd) {
 	}
 }
 
-func latestAttachmentMessage(a *app.Application, msgs []domain.Message) (domain.Message, bool) {
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if a != nil {
-			if _, err := a.Attachment(msgs[i]); err == nil {
-				return msgs[i], true
+func pickTargetMessage(msgs []domain.Message, id string) (domain.Message, bool) {
+	if len(msgs) == 0 {
+		return domain.Message{}, false
+	}
+	if id != "" {
+		for _, msg := range msgs {
+			if msg.ID == id {
+				return msg, true
 			}
 		}
-		body := strings.ToLower(msgs[i].Body)
-		if strings.Contains(body, "attachment") || strings.HasPrefix(body, "[image]") || strings.HasPrefix(body, "[video]") || strings.HasPrefix(body, "[audio]") || strings.HasPrefix(body, "[voice]") || strings.HasPrefix(body, "[document]") || strings.HasPrefix(body, "[sticker]") || strings.HasPrefix(body, "[file]") {
+	}
+	return msgs[len(msgs)-1], true
+}
+
+func messageLooksLikeAttachment(a *app.Application, msg domain.Message) bool {
+	if a != nil {
+		if _, err := a.Attachment(msg); err == nil {
+			return true
+		}
+	}
+	body := strings.ToLower(msg.Body)
+	return strings.Contains(body, "attachment") || strings.HasPrefix(body, "[image]") || strings.HasPrefix(body, "[video]") || strings.HasPrefix(body, "[audio]") || strings.HasPrefix(body, "[voice]") || strings.HasPrefix(body, "[document]") || strings.HasPrefix(body, "[sticker]") || strings.HasPrefix(body, "[file]")
+}
+
+func targetAttachmentMessage(a *app.Application, msgs []domain.Message, id string) (domain.Message, bool) {
+	if id != "" {
+		msg, ok := pickTargetMessage(msgs, id)
+		if ok && messageLooksLikeAttachment(a, msg) {
+			return msg, true
+		}
+		return domain.Message{}, false
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if messageLooksLikeAttachment(a, msgs[i]) {
 			return msgs[i], true
 		}
 	}
@@ -1640,12 +1764,17 @@ func (m model) messageLines(width int) []string {
 			}
 			block = append(block, style().Foreground(ink).Render(indent+part))
 		}
+		selected := m.focusMessageID != "" && msg.ID == m.focusMessageID
 		for _, line := range block {
+			rendered := line
+			if selected {
+				rendered = style().Background(selectBg).Render(line)
+			}
 			if msg.FromMe {
-				lines = append(lines, style().Align(lipgloss.Right).Width(width).MaxWidth(width).Render(line))
+				lines = append(lines, style().Align(lipgloss.Right).Width(width).MaxWidth(width).Render(rendered))
 				continue
 			}
-			lines = append(lines, exactLine(line, width))
+			lines = append(lines, exactLine(rendered, width))
 		}
 		lines = append(lines, "")
 	}
@@ -1711,6 +1840,9 @@ func (m model) renderComposer(width int) string {
 	if m.focus == focusComposer {
 		prompt = style().Foreground(accent).Bold(true).Render("> ")
 	}
+	if reply, ok := m.replyTarget(); ok {
+		prompt = style().Foreground(accent).Render("↩ " + cut(oneLine(reply.Body), 16) + " ")
+	}
 	text := m.input
 	if text == "" {
 		text = style().Foreground(muted).Render("message")
@@ -1738,9 +1870,13 @@ func (m model) renderFooter(width int) string {
 	case len(m.results) > 0:
 		keys = "↑↓ hit   → read   esc clear"
 	case m.focus == focusMessages:
-		keys = "↑↓ scroll   p preview   o open   / find   ? help"
+		keys = "↑↓ select   e reply   r react   p preview   o open"
 	case m.focus == focusComposer:
-		keys = "enter send   esc chats   ↑ older"
+		if m.replyToID != "" {
+			keys = "enter send reply   esc cancel reply"
+		} else {
+			keys = "enter send   esc chats   ↑ older"
+		}
 	}
 	return style().Foreground(muted).Padding(0, 1).Width(width).Render(cut(keys, max(8, width-2)))
 }
@@ -1749,13 +1885,14 @@ func (m model) renderHelp(width int) string {
 	plain := []string{
 		"keys",
 		"",
-		"↑ ↓          move chats, or scroll messages",
+		"↑ ↓          move chats, or select a message",
 		"← → tab      switch pane",
-		"enter        write, or send",
+		"enter        write, send, or reply",
 		"/            find a chat",
 		"ctrl+n       new chat from contacts",
 		"f4           search message text",
-		"p d o        preview, download, open attachment",
+		"e            reply to the selected message",
+		"p d o        preview, download, open selected attachment",
 		"ctrl+p       pin",
 		"ctrl+a       archive",
 		"f2 f3        archived, pinned",
@@ -1764,9 +1901,9 @@ func (m model) renderHelp(width int) string {
 		"",
 		"/file PATH   send a file",
 		"/react       pick an emoji reaction",
-		"r            react from the message pane",
-		"/download    save latest attachment",
-		"/open        open latest attachment",
+		"r            react to the selected message",
+		"/download    save selected attachment",
+		"/open        open selected attachment",
 		"",
 		"any key closes help",
 	}
@@ -1797,17 +1934,8 @@ func (m model) renderReact(width int) string {
 		}
 	}
 	target := "latest message"
-	if len(m.messages) > 0 {
-		body := oneLine(m.messages[len(m.messages)-1].Body)
-		if m.focusMessageID != "" {
-			for _, msg := range m.messages {
-				if msg.ID == m.focusMessageID {
-					body = oneLine(msg.Body)
-					break
-				}
-			}
-		}
-		if body != "" {
+	if msg, ok := pickTargetMessage(m.messages, m.focusMessageID); ok {
+		if body := oneLine(msg.Body); body != "" {
 			target = cut(body, max(8, width-4))
 		}
 	}

@@ -325,6 +325,7 @@ func TestArrowKeysScrollMessagesWhenChatPaneFocused(t *testing.T) {
 	msgs := make([]domain.Message, 0, 30)
 	for i := 0; i < 30; i++ {
 		msgs = append(msgs, domain.Message{
+			ID:        fmt.Sprintf("m%d", i),
 			Body:      fmt.Sprintf("message %d with enough text to take a line", i),
 			FromMe:    i%2 == 0,
 			Timestamp: time.Unix(1700000000+int64(i), 0),
@@ -347,14 +348,14 @@ func TestArrowKeysScrollMessagesWhenChatPaneFocused(t *testing.T) {
 	next, _ = focused.Update(tea.KeyMsg{Type: tea.KeyUp})
 	scrolled := next.(model)
 	if scrolled.selected != 0 || scrolled.active != "111@s.whatsapp.net" {
-		t.Fatalf("scrolling messages should not change the selected chat")
+		t.Fatalf("selecting messages should not change the selected chat")
 	}
-	if scrolled.messageScroll == 0 {
-		t.Fatalf("expected up arrow to scroll toward older messages")
+	if scrolled.focusMessageID != msgs[len(msgs)-2].ID {
+		t.Fatalf("expected up arrow to select the previous message, got %q", scrolled.focusMessageID)
 	}
 	view := stripANSI(scrolled.View())
 	if !strings.Contains(view, "Alice") {
-		t.Fatalf("both windows should stay visible while scrolling:\n%s", view)
+		t.Fatalf("both windows should stay visible while selecting messages:\n%s", view)
 	}
 }
 
@@ -489,6 +490,48 @@ func TestNewChatListsContactsSeparately(t *testing.T) {
 	}
 }
 
+func TestSelectedMessageTargetsAttachmentAndReply(t *testing.T) {
+	m := model{
+		width:  100,
+		height: 30,
+		chats:  []domain.Chat{{JID: "111@s.whatsapp.net", Name: "Alice"}},
+		active: "111@s.whatsapp.net",
+		focus:  focusMessages,
+		messages: []domain.Message{
+			{ID: "old-image", Body: "[image] older photo", Timestamp: time.Unix(1700000000, 0)},
+			{ID: "latest-text", Body: "just text", Timestamp: time.Unix(1700000060, 0)},
+		},
+		focusMessageID: "old-image",
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p")})
+	got := next.(model)
+	if !got.previewing {
+		t.Fatal("expected p to preview the selected attachment")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
+	got = next.(model)
+	if got.replyToID != "old-image" {
+		t.Fatalf("expected reply to target the selected message, got %q", got.replyToID)
+	}
+	if got.focus != focusComposer {
+		t.Fatalf("expected reply to focus the composer, got %v", got.focus)
+	}
+	view := stripANSI(got.View())
+	if !strings.Contains(view, "older photo") {
+		t.Fatalf("expected the reply target to stay visible:\n%s", view)
+	}
+
+	m.focusMessageID = "latest-text"
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p")})
+	got = next.(model)
+	if got.previewing {
+		t.Fatal("preview should not jump from the selected text message to a later attachment")
+	}
+	if got.status != "Selected message has no attachment" {
+		t.Fatalf("expected a selected-message attachment error, got %q", got.status)
+	}
+}
+
 func TestAttachmentPreviewStaysInChatWindow(t *testing.T) {
 	m := model{
 		width:  100,
@@ -499,6 +542,7 @@ func TestAttachmentPreviewStaysInChatWindow(t *testing.T) {
 		messages: []domain.Message{
 			{ID: "m1", Body: "[image] attachment", Timestamp: time.Unix(1700000000, 0)},
 		},
+		focusMessageID: "m1",
 	}
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p")})
 	got := next.(model)

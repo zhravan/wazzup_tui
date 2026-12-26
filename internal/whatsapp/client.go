@@ -172,6 +172,45 @@ func (c *Client) SendText(ctx context.Context, jid, body string) (string, error)
 	}
 	return string(resp.ID), nil
 }
+func (c *Client) SendReply(ctx context.Context, jid, body string, quoted domain.Message) (string, error) {
+	to, err := types.ParseJID(jid)
+	if err != nil {
+		return "", err
+	}
+	quotedMsg := &waProto.Message{}
+	if len(quoted.Raw) > 0 {
+		if err = proto.Unmarshal(quoted.Raw, quotedMsg); err != nil {
+			quotedMsg = &waProto.Message{Conversation: &quoted.Body}
+		}
+	} else {
+		quotedMsg.Conversation = &quoted.Body
+	}
+	participant := quoted.SenderJID
+	if quoted.FromMe || quoted.SenderJID == "me" {
+		if c.client.Store.ID == nil {
+			return "", fmt.Errorf("WhatsApp account is not connected")
+		}
+		participant = c.client.Store.ID.ToNonAD().String()
+	}
+	stanzaID := quoted.ID
+	remote := jid
+	text := body
+	resp, err := c.client.SendMessage(ctx, to, &waProto.Message{
+		ExtendedTextMessage: &waProto.ExtendedTextMessage{
+			Text: &text,
+			ContextInfo: &waProto.ContextInfo{
+				StanzaID:      &stanzaID,
+				Participant:   &participant,
+				QuotedMessage: quotedMsg,
+				RemoteJID:     &remote,
+			},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(resp.ID), nil
+}
 func (c *Client) MarkRead(ctx context.Context, chat, sender string, ids []string, at time.Time) error {
 	to, err := types.ParseJID(chat)
 	if err != nil {

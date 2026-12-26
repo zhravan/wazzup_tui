@@ -115,6 +115,20 @@ func (a *Application) Send(ctx context.Context, jid, body string) error {
 	}
 	return a.Store.SaveMessage(domain.Message{ID: id, ChatJID: jid, SenderJID: "me", Body: body, Timestamp: domainNow(), FromMe: true, Status: "sent"})
 }
+func (a *Application) Reply(ctx context.Context, jid, body string, quoted domain.Message) error {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return fmt.Errorf("message is empty")
+	}
+	if quoted.ID == "" {
+		return a.Send(ctx, jid, body)
+	}
+	id, err := a.WA.SendReply(ctx, jid, body, quoted)
+	if err != nil {
+		return err
+	}
+	return a.Store.SaveMessage(domain.Message{ID: id, ChatJID: jid, SenderJID: "me", Body: body, Timestamp: domainNow(), FromMe: true, Status: "sent"})
+}
 func (a *Application) SendFile(ctx context.Context, jid, path, caption string) error {
 	id, err := a.WA.SendFile(ctx, jid, path, caption)
 	if err != nil {
