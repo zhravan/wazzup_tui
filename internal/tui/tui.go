@@ -1,31 +1,35 @@
 package tui
 
 import (
- "context"
- "fmt"
- "strings"
+	"context"
+	"fmt"
+	"strings"
+	"unicode/utf8"
 
- tea "github.com/charmbracelet/bubbletea"
- "github.com/charmbracelet/lipgloss"
- "github.com/zhravan/wazzup_tui/internal/app"
- "github.com/zhravan/wazzup_tui/internal/domain"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/zhravan/wazzup_tui/internal/app"
+	"github.com/zhravan/wazzup_tui/internal/domain"
 )
 
 type model struct {
- ctx context.Context
- app *app.Application
- chats []domain.Chat
- messages []domain.Message
- results []domain.Message
- selected int
- active string
- input string
- query string
- searching bool
- showArchived bool
- status string
- err error
+	ctx context.Context
+	app *app.Application
+	chats []domain.Chat
+	messages []domain.Message
+	results []domain.Message
+	selected int
+	active string
+	input string
+	query string
+	searching bool
+	showArchived bool
+	showHelp bool
+	width, height int
+	status string
+	err error
 }
+
 type chatsMsg []domain.Chat
 type messagesMsg []domain.Message
 type searchMsg []domain.Message
@@ -33,133 +37,307 @@ type incomingMsg domain.Event
 type errMsg error
 type statusMsg string
 
+var (
+	accent = lipgloss.Color("#25D366")
+	muted = lipgloss.Color("#82909C")
+	soft = lipgloss.Color("#18232B")
+	panel = lipgloss.Color("#101820")
+	white = lipgloss.Color("#E8EEF2")
+	subtle = lipgloss.Color("#A8B4BD")
+)
+
 func Run(ctx context.Context, a *app.Application, archived bool) error {
- if err := a.Start(ctx); err != nil { return fmt.Errorf("WhatsApp connection: %w", err) }
- m := model{ctx:ctx, app:a, status:"Connected", showArchived:archived}
- p := tea.NewProgram(m, tea.WithAltScreen())
- go func() {
-  for {
-   select {
-   case <-ctx.Done(): return
-   case evt, ok := <-a.WA.Events():
-    if !ok { return }
-    p.Send(incomingMsg(evt))
-   }
-  }
- }()
- _, err := p.Run()
- return err
+	if err := a.Start(ctx); err != nil { return fmt.Errorf("WhatsApp connection: %w", err) }
+	m := model{ctx: ctx, app: a, status: "Connected", showArchived: archived, width: 100, height: 30}
+	p := tea.NewProgram(m, tea.WithAltScreen())
+	go func() {
+		for {
+			select {
+			case <-ctx.Done(): return
+			case evt, ok := <-a.WA.Events():
+				if !ok { return }
+				p.Send(incomingMsg(evt))
+			}
+		}
+	}()
+	_, err := p.Run()
+	return err
 }
+
 func (m model) Init() tea.Cmd { return loadChats(m.app, m.showArchived) }
 func loadChats(a *app.Application, archived bool) tea.Cmd {
- return func() tea.Msg { v,e:=a.Chats(archived); if e!=nil{return errMsg(e)}; return chatsMsg(v) }
+	return func() tea.Msg { v,e:=a.Chats(archived); if e!=nil{return errMsg(e)}; return chatsMsg(v) }
 }
 func loadMessages(a *app.Application, jid string) tea.Cmd {
- return func() tea.Msg { v,e:=a.Messages(jid); if e!=nil{return errMsg(e)}; return messagesMsg(v) }
+	return func() tea.Msg { v,e:=a.Messages(jid); if e!=nil{return errMsg(e)}; return messagesMsg(v) }
 }
 func searchMessages(a *app.Application, q string) tea.Cmd {
- return func() tea.Msg { v,e:=a.Search(q); if e!=nil{return errMsg(e)}; return searchMsg(v) }
+	return func() tea.Msg { v,e:=a.Search(q); if e!=nil{return errMsg(e)}; return searchMsg(v) }
 }
+
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
- switch v:=msg.(type) {
- case tea.KeyMsg:
-  key:=v.String()
-  if m.searching {
-   switch key {
-   case "esc": m.searching=false; m.query=""; m.results=nil
-   case "enter": m.searching=false; return m,searchMessages(m.app,m.query)
-   case "backspace": if len(m.query)>0 { m.query=m.query[:len(m.query)-1] }
-   default: if v.Type==tea.KeyRunes { m.query+=string(v.Runes) }
-   }
-   return m,nil
-  }
-  if m.active!="" {
-   switch key {
-   case "ctrl+c": return m,tea.Quit
-   case "esc": m.active=""; m.input=""; return m,loadChats(m.app,m.showArchived)
-   case "backspace": if len(m.input)>0 { m.input=m.input[:len(m.input)-1] }
-   case "enter":
-    if strings.TrimSpace(m.input)!="" {
-     body,jid:=strings.TrimSpace(m.input),m.active; m.input=""
-     return m,func() tea.Msg {
-      var e error
-      switch {
-      case strings.HasPrefix(body,"/file "):
-       e=m.app.SendFile(m.ctx,jid,strings.Trim(strings.TrimSpace(strings.TrimPrefix(body,"/file ")),"\""),"")
-      case strings.HasPrefix(body,"/react "):
-       msgs,loadErr:=m.app.Messages(jid);if loadErr!=nil{return errMsg(loadErr)}
-       if len(msgs)==0{return errMsg(fmt.Errorf("no message to react to"))}
-       e=m.app.React(m.ctx,jid,msgs[len(msgs)-1],strings.TrimSpace(strings.TrimPrefix(body,"/react ")))
-      case body=="/download":
-       msgs,loadErr:=m.app.Messages(jid);if loadErr!=nil{return errMsg(loadErr)}
-       var path string
-       var lastErr error
-       for i:=len(msgs)-1;i>=0;i-- { if len(msgs[i].Raw)>0 { path,lastErr=m.app.Download(m.ctx,msgs[i]);if lastErr==nil { break } } }
-       if path=="" { e=fmt.Errorf("no downloadable attachment found: %v",lastErr) }
-       if e==nil { return statusMsg("Downloaded to "+path) }
-      default:
-       e=m.app.Send(m.ctx,jid,body)
-      }
-      if e!=nil{return errMsg(e)}
-      v,e:=m.app.Messages(jid);if e!=nil{return errMsg(e)};return messagesMsg(v)
-     }
-    }
-   default: if v.Type==tea.KeyRunes { m.input+=string(v.Runes) }
-   }
-   return m,nil
-  }
-  switch key {
-  case "ctrl+c","q": return m,tea.Quit
-  case "/": m.searching=true; m.query=""; return m,nil
-  case "j","down": if m.selected<len(m.chats)-1 { m.selected++ }
-  case "k","up": if m.selected>0 { m.selected-- }
-  case "enter":
-   if len(m.chats)>0 {
-    jid:=m.chats[m.selected].JID; m.active=jid
-    return m,tea.Batch(loadMessages(m.app,jid),func() tea.Msg { if e:=m.app.MarkRead(m.ctx,jid); e!=nil{return errMsg(e)}; return loadChats(m.app,m.showArchived) })
-   }
-  case "a":
-   if len(m.chats)>0 { jid:=m.chats[m.selected].JID; if e:=m.app.Archive(jid,true);e!=nil{m.err=e};return m,loadChats(m.app,m.showArchived) }
-  case "p":
-   if len(m.chats)>0 { c:=m.chats[m.selected];if e:=m.app.Pin(c.JID,!c.Pinned);e!=nil{m.err=e};return m,loadChats(m.app,m.showArchived) }
-  case "v": m.showArchived=!m.showArchived;m.selected=0;return m,loadChats(m.app,m.showArchived)
-  }
- case chatsMsg:
-  m.chats=[]domain.Chat(v)
-  if m.selected>=len(m.chats) { m.selected=max(0,len(m.chats)-1) }
- case messagesMsg: m.messages=[]domain.Message(v)
- case searchMsg: m.results=[]domain.Message(v);m.active="";m.status=fmt.Sprintf("%d search results",len(m.results))
- case incomingMsg:
-  e:=domain.Event(v)
-  if e.Chat!=nil { if err:=m.app.SaveChat(*e.Chat);err!=nil{m.err=err};return m,loadChats(m.app,m.showArchived) }
-  if e.Message!=nil {
-   if err:=m.app.SaveIncoming(*e.Message);err!=nil{m.err=err}
-   if m.active==e.Message.ChatJID { return m,loadMessages(m.app,m.active) }
-   return m,loadChats(m.app,m.showArchived)
-  }
-  if len(e.ReceiptIDs)>0 { for _,id:=range e.ReceiptIDs { if err:=m.app.SaveReceipt(e.ReceiptChat,id,e.ReceiptStatus);err!=nil{m.err=err} } }
- case statusMsg: m.status=string(v);m.err=nil
- case errMsg: m.err=error(v);m.status="Action failed"
- }
- return m,nil
+	switch v := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = v.Width, v.Height
+	case tea.KeyMsg:
+		key := v.String()
+		if m.showHelp {
+			if key == "esc" || key == "?" || key == "q" { m.showHelp=false }
+			return m,nil
+		}
+		if m.searching {
+			switch key {
+			case "esc": m.searching=false; m.query=""; m.results=nil
+			case "enter":
+				m.searching=false
+				if strings.TrimSpace(m.query)!="" { return m,searchMessages(m.app,m.query) }
+			case "backspace": if len(m.query)>0 { _,n:=utf8.DecodeLastRuneInString(m.query); m.query=m.query[:len(m.query)-n] }
+			default: if v.Type==tea.KeyRunes { m.query+=string(v.Runes) }
+			}
+			return m,nil
+		}
+		if m.active!="" {
+			switch key {
+			case "ctrl+c": return m,tea.Quit
+			case "esc": m.active=""; m.input=""; return m,loadChats(m.app,m.showArchived)
+			case "ctrl+u": m.input=""; return m,nil
+			case "backspace":
+				if len(m.input)>0 { _,n:=utf8.DecodeLastRuneInString(m.input);m.input=m.input[:len(m.input)-n] }
+			case "enter":
+				if strings.TrimSpace(m.input)!="" {
+					body,jid:=strings.TrimSpace(m.input),m.active;m.input=""
+					return m,func() tea.Msg {
+						var e error
+						switch {
+						case strings.HasPrefix(body,"/file "):
+							e=m.app.SendFile(m.ctx,jid,strings.Trim(strings.TrimSpace(strings.TrimPrefix(body,"/file ")), "\""),"")
+						case strings.HasPrefix(body,"/react "):
+							msgs,loadErr:=m.app.Messages(jid);if loadErr!=nil{return errMsg(loadErr)}
+							if len(msgs)==0{return errMsg(fmt.Errorf("no message to react to"))}
+							e=m.app.React(m.ctx,jid,msgs[len(msgs)-1],strings.TrimSpace(strings.TrimPrefix(body,"/react ")))
+						case body=="/download":
+							msgs,loadErr:=m.app.Messages(jid);if loadErr!=nil{return errMsg(loadErr)}
+							var path string;var lastErr error
+							for i:=len(msgs)-1;i>=0;i-- { if len(msgs[i].Raw)>0 { path,lastErr=m.app.Download(m.ctx,msgs[i]);if lastErr==nil{break} } }
+							if path=="" { e=fmt.Errorf("no downloadable attachment found: %v",lastErr) }
+							if e==nil{return statusMsg("Downloaded to "+path)}
+						default: e=m.app.Send(m.ctx,jid,body)
+						}
+						if e!=nil{return errMsg(e)}
+						v,e:=m.app.Messages(jid);if e!=nil{return errMsg(e)};return messagesMsg(v)
+					}
+				}
+			default:
+				if v.Type==tea.KeyRunes { m.input+=string(v.Runes) }
+			}
+			return m,nil
+		}
+		switch key {
+		case "ctrl+c","q": return m,tea.Quit
+		case "?": m.showHelp=true
+		case "/": m.searching=true;m.query="";m.results=nil
+		case "j","down": if m.selected<len(m.chats)-1 {m.selected++}
+		case "k","up": if m.selected>0 {m.selected--}
+		case "g": m.selected=0
+		case "G": if len(m.chats)>0 {m.selected=len(m.chats)-1}
+		case "enter":
+			if len(m.results)>0 {
+				idx:=clamp(m.selected,len(m.results))
+				jid:=m.results[idx].ChatJID;m.active=jid;m.results=nil
+				return m,loadMessages(m.app,jid)
+			}
+			if len(m.chats)>0 {
+				jid:=m.chats[m.selected].JID;m.active=jid
+				return m,tea.Batch(loadMessages(m.app,jid),func()tea.Msg{if e:=m.app.MarkRead(m.ctx,jid);e!=nil{return errMsg(e)};return loadChats(m.app,m.showArchived)})
+			}
+		case "a":
+			if len(m.chats)>0 {jid:=m.chats[m.selected].JID;if e:=m.app.Archive(jid,true);e!=nil{m.err=e};return m,loadChats(m.app,m.showArchived)}
+		case "p":
+			if len(m.chats)>0 {c:=m.chats[m.selected];if e:=m.app.Pin(c.JID,!c.Pinned);e!=nil{m.err=e};return m,loadChats(m.app,m.showArchived)}
+		case "v": m.showArchived=!m.showArchived;m.selected=0;return m,loadChats(m.app,m.showArchived)
+		}
+	case chatsMsg:
+		m.chats=[]domain.Chat(v)
+		if m.selected>=len(m.chats) {m.selected=max(0,len(m.chats)-1)}
+	case messagesMsg: m.messages=[]domain.Message(v)
+	case searchMsg:
+		m.results=[]domain.Message(v);m.selected=0
+		if len(m.results)==0 {m.status="No matching messages"} else {m.status=fmt.Sprintf("%d search results",len(m.results))}
+	case incomingMsg:
+		e:=domain.Event(v)
+		if e.Chat!=nil {if err:=m.app.SaveChat(*e.Chat);err!=nil{m.err=err};return m,loadChats(m.app,m.showArchived)}
+		if e.Message!=nil {
+			if err:=m.app.SaveIncoming(*e.Message);err!=nil{m.err=err}
+			if m.active==e.Message.ChatJID {return m,loadMessages(m.app,m.active)}
+			return m,loadChats(m.app,m.showArchived)
+		}
+		if len(e.ReceiptIDs)>0 {for _,id:=range e.ReceiptIDs{if err:=m.app.SaveReceipt(e.ReceiptChat,id,e.ReceiptStatus);err!=nil{m.err=err}}}
+	case statusMsg: m.status=string(v);m.err=nil
+	case errMsg: m.err=error(v);m.status="Action failed"
+	}
+	return m,nil
 }
+
+func clamp(i,n int) int {if n<=0{return 0};if i<0{return 0};if i>=n{return n-1};return i}
+func cut(s string,n int) string {
+	if n<=0{return ""}
+	r:=[]rune(s);if len(r)<=n{return s};if n==1{return "…"};return string(r[:n-1])+"…"
+}
+func style() lipgloss.Style {return lipgloss.NewStyle()}
 func (m model) View() string {
- title:=lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#54D9A1")).Render("wazzup")
- status:=lipgloss.NewStyle().Foreground(lipgloss.Color("#8BABB7")).Render(m.status)
- if m.err!=nil { status=lipgloss.NewStyle().Foreground(lipgloss.Color("#FF6B6B")).Render(m.err.Error()) }
- var b strings.Builder
- b.WriteString(title+"  "+status+"\n")
- if m.searching { b.WriteString("\nSEARCH  / "+m.query+"▌  enter search · esc cancel\n");return b.String() }
- if len(m.results)>0 { b.WriteString("\nSEARCH RESULTS  / search again · esc clear\n");for _,r:=range m.results{b.WriteString(fmt.Sprintf("%s  %s  %s\n",r.Timestamp.Format("2006-01-02 15:04"),r.ChatJID,r.Body))};return b.String() }
- if m.active=="" {
-  label:="INBOX";if m.showArchived{label="ARCHIVED"}
-  b.WriteString("\n"+label+"  ·  j/k navigate  enter open  / search  p pin  a archive  v archived  q quit\n")
-  for i,c:=range m.chats { cursor:="  ";if i==m.selected{cursor="› "};name:=c.Name;if name==""{name=c.JID};pin:="";if c.Pinned{pin="★ "};unread:="";if c.Unread>0{unread=fmt.Sprintf(" [%d]",c.Unread)};b.WriteString(fmt.Sprintf("%s%s%-24s%s %s\n",cursor,pin,name,unread,c.LastMessage)) }
-  if len(m.chats)==0 { b.WriteString("\nNo synced chats yet. Waiting for WhatsApp history sync.\n") }
-  return b.String()
- }
- b.WriteString("\n"+m.active+"  ·  esc back\n\n")
- for _,msg:=range m.messages { who:=msg.SenderJID;if msg.FromMe{who="you"};b.WriteString(fmt.Sprintf("%s  %s  %s\n",msg.Timestamp.Format("15:04"),who,msg.Body)) }
- b.WriteString("\n> "+m.input+"▌\n\nEnter send · /file PATH · /react EMOJI · /download · Esc back")
- return b.String()
+	if m.width<50 { return m.renderCompact() }
+	if m.showHelp {return m.renderHelp()}
+	if m.searching {return m.renderSearch()}
+	if len(m.results)>0 && m.active=="" {return m.renderResults()}
+	return m.renderWorkspace()
+}
+
+func (m model) renderWorkspace() string {
+	w:=m.width;h:=m.height
+	header:=style().Foreground(white).Bold(true).Render("wazzup")+
+		"  "+style().Foreground(muted).Render("WHATSAPP WORKSPACE")+
+		style().Foreground(accent).Render("  ● ")+style().Foreground(subtle).Render(m.status)
+	if m.err!=nil {header=style().Foreground(lipgloss.Color("#FF7777")).Render("! "+m.err.Error())}
+	railW:=clamp(w/3,27,38)
+	if w<90 {railW=clamp(w/3,24,32)}
+	side:=m.renderChatRail(railW,max(5,h-7))
+	mainW:=w-railW-3
+	main:=""
+	if m.active=="" {main=m.renderWelcome(mainW,max(5,h-7))} else {main=m.renderConversation(mainW,max(5,h-7))}
+	body:=lipgloss.JoinHorizontal(lipgloss.Top,side,style().Foreground(soft).Render("│"),main)
+	footer:=m.renderFooter()
+	return lipgloss.JoinVertical(lipgloss.Left,header,style().Foreground(soft).Render(strings.Repeat("─",w)),body,style().Foreground(soft).Render(strings.Repeat("─",w)),footer)
+}
+
+func (m model) renderChatRail(width,height int) string {
+	title:="CHATS";if m.showArchived{title="ARCHIVED"}
+	var b strings.Builder
+	b.WriteString(style().Foreground(accent).Bold(true).Render(title))
+	b.WriteString(style().Foreground(muted).Render("  ·  "+fmt.Sprint(len(m.chats))))
+	b.WriteString("\n"+style().Foreground(muted).Render("/ search chats"))
+	b.WriteString("\n\n")
+	visible:=max(1,height-5)
+	start:=0
+	if m.selected>=visible {start=m.selected-visible+1}
+	end:=min(len(m.chats),start+visible)
+	for i:=start;i<end;i++ {
+		c:=m.chats[i];name:=c.Name;if name==""{name=c.JID}
+		prefix:="  ";if i==m.selected{prefix="› "}
+		rowStyle:=style().Width(width-2).Padding(0,1)
+		if i==m.selected {rowStyle=rowStyle.Background(lipgloss.Color("#17352D")).Foreground(white).Bold(true)} else {rowStyle=rowStyle.Foreground(subtle)}
+		pin:="";if c.Pinned{pin="★ "}
+		unread:="";if c.Unread>0{unread=style().Foreground(accent).Bold(true).Render(fmt.Sprintf(" %d",c.Unread))}
+		preview:=cut(c.LastMessage,max(4,width-8-len([]rune(name))))
+		row:=rowStyle.Render(prefix+pin+cut(name,max(5,width-10))+unread+"\n"+style().Foreground(muted).Render("   "+preview))
+		b.WriteString(row+"\n")
+	}
+	if len(m.chats)==0 {b.WriteString(style().Foreground(muted).Render("\nNo conversations yet.\nWaiting for sync…"))}
+	return style().Width(width).Height(height).Padding(1,1).Render(b.String())
+}
+
+func (m model) renderWelcome(width,height int) string {
+	content:=style().Foreground(white).Bold(true).Render("Your conversations, in one place")+
+		"\n\n"+style().Foreground(subtle).Render("Select a chat from the inbox to start reading and replying.")+
+		"\n\n"+style().Foreground(accent).Render("/")+"  Search messages"+
+		"\n"+style().Foreground(accent).Render("?")+"  Show all keyboard shortcuts"+
+		"\n"+style().Foreground(accent).Render("v")+"  Switch between inbox and archived"
+	return style().Width(width).Height(height).Padding(3,4).Render(content)
+}
+
+func (m model) renderConversation(width,height int) string {
+	var b strings.Builder
+	name:=m.active
+	for _,c:=range m.chats {if c.JID==m.active && c.Name!=""{name=c.Name;break}}
+	b.WriteString(style().Foreground(white).Bold(true).Render(cut(name,width-4)))
+	b.WriteString("\n"+style().Foreground(muted).Render("Conversation  ·  "+cut(m.active,width-22))+"\n\n")
+	available:=max(1,height-9)
+	start:=max(0,len(m.messages)-available)
+	for _,msg:=range m.messages[start:] {
+		who:="You";if !msg.FromMe {who="Them"}
+		when:=msg.Timestamp.Format("15:04")
+		bubble:=style().Foreground(white).Background(lipgloss.Color("#1C2A33")).Padding(0,1).Width(max(8,min(width-12,72))).Render(msg.Body)
+		if msg.FromMe {
+			b.WriteString(style().Foreground(accent).Bold(true).Render("YOU")+"  "+style().Foreground(muted).Render(when)+"\n")
+			b.WriteString(style().Align(lipgloss.Right).Width(width-4).Render(bubble)+"\n\n")
+		} else {
+			b.WriteString(style().Foreground(subtle).Bold(true).Render(who)+"  "+style().Foreground(muted).Render(when)+"\n")
+			b.WriteString(bubble+"\n\n")
+		}
+	}
+	if len(m.messages)==0 {b.WriteString(style().Foreground(muted).Render("No messages in this conversation yet."))}
+	composer:=style().Foreground(muted).Render("MESSAGE")
+	b.WriteString("\n"+composer+"\n")
+	b.WriteString(style().Foreground(white).Background(lipgloss.Color("#1B2831")).Padding(0,1).Width(width-6).Render("> "+m.input+"▌"))
+	b.WriteString("\n"+style().Foreground(muted).Render("Enter send  ·  /file PATH  ·  /react EMOJI  ·  /download"))
+	return style().Width(width).Height(height).Padding(1,2).Render(b.String())
+}
+
+func (m model) renderFooter() string {
+	if m.active!="" {return style().Foreground(muted).Render("  esc  Back     enter  Send     ctrl+u  Clear composer     ?  Help     q  Quit")}
+	return style().Foreground(muted).Render("  ↑/↓  Navigate     enter  Open     /  Search     p  Pin     a  Archive     v  Archived     ?  Help     q  Quit")
+}
+func (m model) renderSearch() string {
+	return "\n"+style().Foreground(accent).Bold(true).Render("SEARCH MESSAGES")+
+		"\n\n"+style().Foreground(white).Render("/ "+m.query+"▌")+
+		"\n\n"+style().Foreground(muted).Render("Type to search your local message history  ·  enter search  ·  esc cancel")
+}
+func (m model) renderResults() string {
+	var b strings.Builder
+	b.WriteString(style().Foreground(accent).Bold(true).Render("SEARCH RESULTS")+"\n")
+	b.WriteString(style().Foreground(muted).Render("↑/↓ select  ·  enter open conversation  ·  / search again  ·  esc clear")+"\n\n")
+	for i,r:=range m.results {
+		marker:="  ";if i==m.selected{marker="› "}
+		b.WriteString(marker+style().Foreground(muted).Render(r.Timestamp.Format("Jan 02 15:04"))+"  "+style().Foreground(white).Bold(i==m.selected).Render(cut(r.ChatJID,22))+"\n")
+		b.WriteString("    "+cut(r.Body,max(10,m.width-10))+"\n\n")
+	}
+	return b.String()
+}
+func (m model) renderHelp() string {
+	lines:=[]string{
+		style().Foreground(accent).Bold(true).Render("KEYBOARD SHORTCUTS"),
+		"",
+		"↑ / ↓ or j / k       Move through chats",
+		"g / G                First / last chat",
+		"enter                Open selected chat",
+		"/                    Search local message history",
+		"p                    Pin / unpin selected chat",
+		"a                    Archive selected chat",
+		"v                    Toggle inbox / archived",
+		"esc                  Back to inbox / close search",
+		"q                    Quit",
+		"",
+		style().Foreground(accent).Render("INSIDE A CONVERSATION"),
+		"Type a message       Write in the composer",
+		"enter                Send message",
+		"/file PATH           Send a file",
+		"/react EMOJI         React to the latest message",
+		"/download            Download latest attachment",
+		"ctrl+u               Clear composer",
+		"esc                  Return to inbox",
+		"",
+		style().Foreground(muted).Render("Press ? or esc to close this panel"),
+	}
+	return style().Foreground(white).Padding(2,4).Render(strings.Join(lines,"\n"))
+}
+func (m model) renderCompact() string {
+	if m.showHelp{return m.renderHelp()}
+	if m.searching{return m.renderSearch()}
+	if m.active!="" {
+		var b strings.Builder
+		b.WriteString(style().Bold(true).Foreground(accent).Render(cut(m.active,m.width-2))+"\n\n")
+		for _,msg:=range m.messages[max(0,len(m.messages)-max(1,m.height-8)):] {
+			who:="them";if msg.FromMe{who="you"}
+			b.WriteString(style().Foreground(muted).Render(who+" · "+msg.Timestamp.Format("15:04"))+"\n"+cut(msg.Body,m.width-2)+"\n\n")
+		}
+		b.WriteString("> "+m.input+"▌\nenter send · esc back")
+		return b.String()
+	}
+	var b strings.Builder
+	b.WriteString(style().Bold(true).Foreground(accent).Render("wazzup")+"  "+style().Foreground(muted).Render("↑/↓ move · enter open · / search · ? help · q quit")+"\n\n")
+	for i,c:=range m.chats {
+		mark:="  ";if i==m.selected{mark="› "}
+		name:=c.Name;if name==""{name=c.JID}
+		b.WriteString(mark+cut(name,m.width-4)+"\n")
+	}
+	return b.String()
 }
