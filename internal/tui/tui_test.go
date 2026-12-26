@@ -413,7 +413,7 @@ func TestBothWindowsStayVisibleDuringHelpAndSearch(t *testing.T) {
 	help := base
 	help.showHelp = true
 	assertBothWindows(t, help, "Alice")
-	if !strings.Contains(stripANSI(help.View()), "keys") {
+	if !strings.Contains(stripANSI(help.View()), "help") {
 		t.Fatalf("expected help to appear in the chat window:\n%s", stripANSI(help.View()))
 	}
 	next, _ := help.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
@@ -515,10 +515,10 @@ func TestNewChatListsContactsSeparately(t *testing.T) {
 		chats: []domain.Chat{
 			{JID: "222@g.us", Name: "Family Group"},
 		},
-		status: "Choose a contact to start a chat",
+		status: "new chat",
 	}
 	view := stripANSI(m.View())
-	if !strings.Contains(view, "pick a contact") {
+	if !strings.Contains(view, "enter opens") {
 		t.Fatalf("expected new chat setup:\n%s", view)
 	}
 	if !strings.Contains(view, "Alice Contact") || !strings.Contains(view, "Bob Contact") {

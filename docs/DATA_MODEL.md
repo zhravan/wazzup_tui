@@ -1,15 +1,41 @@
 # Data model
 
+Application data is in `wazzup.db`. The linked-device session is a separate whatsmeow database. Do not query or change the whatsmeow schema from this project.
+
 ## chats
 
-One row per chat JID. Stores the display label, last message preview/time, unread count and local pinned/archived flags.
+One row per chat JID.
+
+| Column | Meaning |
+|---|---|
+| `jid` | Chat JID |
+| `name` | Display name, when known |
+| `last_message` | Preview used in the chat list |
+| `last_message_at` | Unix seconds |
+| `unread` | Unread count |
+| `archived`, `pinned` | Local flags |
 
 ## messages
 
-One row per message, keyed by (chat_jid, message_id). Stores sender JID, text or attachment placeholder, protocol timestamp, direction and delivery/read state.
+One row per message. Primary key is `(chat_jid, id)`.
 
-Message search uses parameterized SQLite LIKE queries over locally cached message bodies. It is intentionally local and does not upload content to a server.
+| Column | Meaning |
+|---|---|
+| `sender_jid` | Sender, or `me` for messages sent here |
+| `body` | Text, or a short label for an attachment |
+| `timestamp` | Unix seconds |
+| `from_me` | Sent from this device |
+| `status` | `sent`, `delivered`, or `read` |
+| `raw` | Original protobuf, used for downloads and replies |
 
-## WhatsApp session store
+`status` only moves forward: sent → delivered → read.
 
-Managed by whatsmeow in a separate SQLite database. Do not query or mutate its internal schema directly; use the library's device store APIs.
+Search is a parameterized `LIKE` query on `body`. It does not leave the machine.
+
+## reactions
+
+One row per `(chat_jid, message_id, sender_jid)`. An empty emoji deletes that row. The UI groups the remaining emoji on the message.
+
+## downloads
+
+Downloaded files are written under `downloads/`. A single file is limited to 64 MB. The directory is pruned to 200 files, 200 MB, and 14 days.

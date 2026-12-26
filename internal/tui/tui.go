@@ -216,7 +216,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.visibleContacts()) == 0 {
 			m.status = "No contacts match"
 		} else {
-			m.status = "Choose a contact to start a chat"
+			m.status = "new chat"
 		}
 	case chatsMsg:
 		if m.composingNew {
@@ -362,7 +362,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case errMsg:
 		m.err = error(v)
 		m.historyLoading = false
-		m.status = "Something went wrong"
+		m.status = "error"
 	}
 	return m, nil
 }
@@ -712,7 +712,7 @@ func (m model) startReact() (tea.Model, tea.Cmd) {
 	m.reactIndex = 0
 	m.previewing = false
 	m.focus = focusMessages
-	m.status = "Pick a reaction"
+	m.status = "react"
 	return m, nil
 }
 
@@ -1905,7 +1905,7 @@ func (m model) renderChatWindow(width, height int) string {
 		return fitPane(m.renderReact(width), width, height)
 	}
 	if m.composingNew {
-		return fitPane(style().Foreground(muted).Render("pick a contact\nenter opens  esc cancels"), width, height)
+		return fitPane(style().Foreground(muted).Render("enter opens\nesc cancels"), width, height)
 	}
 	if m.active == "" {
 		return fitPane(style().Foreground(muted).Render("no chat"), width, height)
@@ -2100,7 +2100,7 @@ func (m model) renderFooter(width int) string {
 	keys := "↑↓ move   → read   / find   ^n new   ? help"
 	switch {
 	case m.showHelp:
-		keys = "↑↓ scroll help   esc close"
+		keys = "↑↓ scroll   esc or ? close"
 	case m.previewing:
 		keys = "d download   o open   esc close"
 	case m.reacting:
@@ -2127,29 +2127,27 @@ func (m model) renderFooter(width int) string {
 
 func (m model) helpLines(width int) []string {
 	plain := []string{
-		"keys",
+		"help",
 		"",
-		"↑ ↓          move chats, or select a message",
-		"← → tab      switch pane",
-		"enter        write, send, or reply",
-		"/            find a chat",
-		"ctrl+n       new chat from contacts",
-		"f4           search message text",
-		"e            reply to the selected message",
-		"p d o        preview, download, open selected attachment",
-		"ctrl+p       pin",
-		"ctrl+a       archive",
-		"f2 f3        archived, pinned",
-		"esc          clear or back",
-		"ctrl+c       quit",
+		"↑↓        move chats, or select a message",
+		"←→ tab    switch pane",
+		"enter     write, send, or reply",
+		"e         reply",
+		"r         react",
+		"p d o     preview, download, open",
+		"/         find a chat",
+		"f4        search messages",
+		"ctrl+n    new chat",
+		"ctrl+p    pin",
+		"ctrl+a    archive",
+		"f2 f3     archived, pinned",
+		"esc       back",
+		"ctrl+c    quit",
 		"",
-		"/file PATH   send a file",
-		"/react       pick an emoji reaction",
-		"r            react to the selected message",
-		"/download    save selected attachment",
-		"/open        open selected attachment",
-		"",
-		"esc or ? closes help",
+		"/file PATH",
+		"/react",
+		"/download",
+		"/open",
 	}
 	lines := make([]string, 0, len(plain)+4)
 	inner := max(8, width)
@@ -2162,8 +2160,6 @@ func (m model) helpLines(width int) []string {
 			switch {
 			case i == 0:
 				lines = append(lines, style().Foreground(accent).Bold(true).Render(part))
-			case line == "esc or ? closes help":
-				lines = append(lines, style().Foreground(muted).Render(part))
 			default:
 				lines = append(lines, style().Foreground(ink).Render(part))
 			}
@@ -2186,7 +2182,7 @@ func (m model) renderHelp(width, height int) string {
 		visible[0] = style().Foreground(muted).Render(cut("…", innerW))
 	}
 	if end < len(lines) && len(visible) > 0 {
-		visible[len(visible)-1] = style().Foreground(muted).Render(cut("↓ more shortcuts", innerW))
+		visible[len(visible)-1] = style().Foreground(muted).Render(cut("more", innerW))
 	}
 	for len(visible) < innerH {
 		visible = append(visible, "")

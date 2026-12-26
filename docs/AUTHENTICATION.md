@@ -1,29 +1,28 @@
-# Linked-device authentication
+# Linked-device login
 
-Wazzup uses whatsmeow as an unofficial WhatsApp Web multi-device protocol adapter.
+Wazzup uses whatsmeow. It is not an official WhatsApp client.
 
 ## First login
 
-1. Start Wazzup.
-2. The adapter opens its SQLite-backed whatsmeow device store.
-3. If no device identity exists, it requests the QR channel before connecting.
-4. Wazzup renders each QR code in the terminal.
-5. On the phone, open WhatsApp -> Linked Devices -> Link a Device and scan.
-6. The library persists the linked-device identity and cryptographic state in its session database.
-7. The application enters the inbox.
+1. Run `wazzup`.
+2. The client opens the whatsmeow session database.
+3. If no device identity exists, it requests a QR code and prints it in the terminal.
+4. On the phone: WhatsApp → Linked Devices → Link a Device.
+5. whatsmeow stores the linked-device keys in the session database.
+6. The inbox opens.
 
-## Subsequent launches
+## Later launches
 
-If a device identity is already present, Wazzup attempts to connect using the saved device store. A QR should only be needed after logout, revocation, store loss or other invalidation.
+If a device identity is already stored, the client connects with it. A new QR is needed after `wazzup --logout`, after the phone removes the device, or if the session files are deleted.
 
-## Security
+## Disconnects
 
-- Never print QR payloads or session credentials in logs.
-- Do not commit the session database.
-- Keep the data directory private to the current OS user.
-- Do not copy the session DB to another machine or share it.
-- Logout/session deletion must be an explicit user action (not yet implemented).
+A dropped socket is labeled `Offline, reconnecting` and the client connects again. `Logged out` means the device was unpaired. `Session revoked` means another client replaced this session, or the server rejected it. Those last two states do not reconnect.
 
-## Caveats
+## Files
 
-This is an unofficial client integration and may break when WhatsApp changes its protocol. Linking an unofficial client can carry account and privacy risks. Use a test account if possible and do not treat this as an officially supported WhatsApp client.
+- Keep the data directory private to the current user.
+- Do not print QR payloads or session keys in logs.
+- Do not commit `whatsapp-session.db`, `whatsapp-session.db.enc`, or `session.key`.
+- Do not copy the session to another machine.
+- `wazzup --logout` is the way to unlink this device. Closing the terminal only encrypts the session file.
