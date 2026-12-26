@@ -87,7 +87,20 @@ Application data is stored under the OS user config directory in `wazzup/` (over
 
 ## Releases
 
-Push a semantic version tag such as `v0.1.0`. GitHub Actions builds binaries for Linux amd64/arm64 and macOS arm64, generates checksums and publishes a GitHub Release.
+Every push to `main` (the repository's default branch) calculates the next semantic version from Conventional Commits and publishes a GitHub Release with platform binaries and SHA-256 checksums.
+
+Pull request titles must use Conventional Commits:
+
+| Prefix | Version change |
+|---|---|
+| `feat:` | Minor |
+| `fix:`, `perf:` | Patch |
+| Any type with `!` or a `BREAKING CHANGE:` footer | Major |
+| Other conventional types (`docs:`, `chore:`, `ci:`, etc.) | Patch fallback |
+
+Examples: `feat: add message reactions`, `fix(storage): handle empty history`, `feat!: redesign local database`.
+
+Use the PR title as the squash-merge commit message so the release workflow can determine the intended version. The release workflow creates a `vX.Y.Z` tag, builds Linux amd64/arm64 and macOS arm64 binaries, generates checksums, and publishes the release automatically.
 
 ## Development
 
