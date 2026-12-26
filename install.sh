@@ -25,10 +25,17 @@ trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$INSTALL_DIR"
 
 download() {
+  local url="$1"
+  local cache_buster
+  cache_buster="$(date +%s)-$"
+  case "$url" in
+    *\?*) url="${url}&cachebust=${cache_buster}" ;;
+    *) url="${url}?cachebust=${cache_buster}" ;;
+  esac
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "$1" -o "$2"
+    curl -fsSL -H "Cache-Control: no-cache" -H "Pragma: no-cache" "$url" -o "$2"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q "$1" -O "$2"
+    wget --header="Cache-Control: no-cache" --header="Pragma: no-cache" -q "$url" -O "$2"
   else
     echo "Install curl or wget first." >&2
     return 1
