@@ -135,3 +135,44 @@ func TestMessagesLimitCanLoadOlderHistory(t *testing.T) {
 		t.Fatalf("expected older history when the limit grows, got %#v", older)
 	}
 }
+
+func TestReactionsAndReceiptStatus(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	jid := "123@s.whatsapp.net"
+	msg := domain.Message{ID: "m1", ChatJID: jid, SenderJID: "me", Body: "hello", Timestamp: time.Unix(1700000000, 0), FromMe: true, Status: "sent"}
+	if err = s.SaveMessage(msg); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveReaction(domain.Reaction{ChatJID: jid, MessageID: "m1", SenderJID: "me", Emoji: "👍"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveReaction(domain.Reaction{ChatJID: jid, MessageID: "m1", SenderJID: jid, Emoji: "👍"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetStatus(jid, "m1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetStatus(jid, "m1", "read"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetStatus(jid, "m1", "delivered"); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := s.Messages(jid, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("expected one message, got %#v", msgs)
+	}
+	if msgs[0].Status != "read" {
+		t.Fatalf("expected read status to stick, got %q", msgs[0].Status)
+	}
+	if msgs[0].Reactions != "👍 2" {
+		t.Fatalf("expected grouped reactions, got %q", msgs[0].Reactions)
+	}
+}

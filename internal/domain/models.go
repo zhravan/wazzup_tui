@@ -21,6 +21,14 @@ type Message struct {
 	FromMe    bool
 	Status    string
 	Raw       []byte
+	Reactions string
+}
+
+type Reaction struct {
+	ChatJID   string
+	MessageID string
+	SenderJID string
+	Emoji     string
 }
 
 type Attachment struct {
@@ -39,4 +47,5 @@ type Event struct {
 	ReceiptSender string
 	ReceiptStatus string
 	Connection    string
+	Reaction      *Reaction
 }

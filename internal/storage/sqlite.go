@@ -23,6 +23,7 @@ func Open(path string) (*Store, error) {
 		`CREATE TABLE IF NOT EXISTS chats(jid TEXT PRIMARY KEY,name TEXT NOT NULL DEFAULT '',last_message TEXT NOT NULL DEFAULT '',last_message_at INTEGER NOT NULL DEFAULT 0,unread INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0,pinned INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS messages(id TEXT NOT NULL,chat_jid TEXT NOT NULL,sender_jid TEXT NOT NULL DEFAULT '',body TEXT NOT NULL DEFAULT '',timestamp INTEGER NOT NULL,from_me INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'received',raw BLOB,PRIMARY KEY(chat_jid,id))`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_chat_time ON messages(chat_jid,timestamp)`,
+		`CREATE TABLE IF NOT EXISTS reactions(chat_jid TEXT NOT NULL,message_id TEXT NOT NULL,sender_jid TEXT NOT NULL,emoji TEXT NOT NULL DEFAULT '',PRIMARY KEY(chat_jid,message_id,sender_jid))`,
 	}
 	for _, q := range schema {
 		if _, err = db.Exec(q); err != nil {
@@ -135,7 +136,71 @@ func (s *Store) Messages(jid string, limit int) ([]domain.Message, error) {
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.attachReactions(jid, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) SaveReaction(r domain.Reaction) error {
+	if strings.TrimSpace(r.Emoji) == "" {
+		_, err := s.DB.Exec(`DELETE FROM reactions WHERE chat_jid=? AND message_id=? AND sender_jid=?`, r.ChatJID, r.MessageID, r.SenderJID)
+		return err
+	}
+	_, err := s.DB.Exec(`INSERT INTO reactions(chat_jid,message_id,sender_jid,emoji) VALUES(?,?,?,?) ON CONFLICT(chat_jid,message_id,sender_jid) DO UPDATE SET emoji=excluded.emoji`, r.ChatJID, r.MessageID, r.SenderJID, r.Emoji)
+	return err
+}
+
+func (s *Store) attachReactions(jid string, msgs []domain.Message) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	rows, err := s.DB.Query(`SELECT message_id,emoji FROM reactions WHERE chat_jid=? AND emoji!=''`, jid)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	grouped := map[string][]string{}
+	for rows.Next() {
+		var id, emoji string
+		if err := rows.Scan(&id, &emoji); err != nil {
+			return err
+		}
+		grouped[id] = append(grouped[id], emoji)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range msgs {
+		msgs[i].Reactions = summarizeReactions(grouped[msgs[i].ID])
+	}
+	return nil
+}
+
+func summarizeReactions(emojis []string) string {
+	if len(emojis) == 0 {
+		return ""
+	}
+	counts := map[string]int{}
+	order := make([]string, 0, len(emojis))
+	for _, emoji := range emojis {
+		if counts[emoji] == 0 {
+			order = append(order, emoji)
+		}
+		counts[emoji]++
+	}
+	parts := make([]string, 0, len(order))
+	for _, emoji := range order {
+		if counts[emoji] > 1 {
+			parts = append(parts, fmt.Sprintf("%s %d", emoji, counts[emoji]))
+			continue
+		}
+		parts = append(parts, emoji)
+	}
+	return strings.Join(parts, "  ")
 }
 
 func (s *Store) Search(q string, limit int) ([]domain.Message, error) {
@@ -174,6 +239,13 @@ func (s *Store) SetPinned(jid string, v bool) error {
 	return err
 }
 func (s *Store) SetStatus(chat, id, status string) error {
-	_, err := s.DB.Exec(`UPDATE messages SET status=? WHERE chat_jid=? AND id=?`, status, chat, id)
+	if status == "" {
+		status = "delivered"
+	}
+	_, err := s.DB.Exec(`UPDATE messages SET status=? WHERE chat_jid=? AND id=? AND (
+		CASE status WHEN 'read' THEN 3 WHEN 'played' THEN 3 WHEN 'delivered' THEN 2 WHEN 'sent' THEN 1 ELSE 0 END
+	) <= (
+		CASE ? WHEN 'read' THEN 3 WHEN 'played' THEN 3 WHEN 'delivered' THEN 2 WHEN 'sent' THEN 1 ELSE 0 END
+	)`, status, chat, id, status)
 	return err
 }

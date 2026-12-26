@@ -292,11 +292,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, loadChats(m.app, m.showArchived)
 		}
+		if e.Reaction != nil {
+			if err := m.app.SaveReaction(*e.Reaction); err != nil {
+				m.err = err
+			}
+			if m.active == e.Reaction.ChatJID {
+				return m, loadMessages(m.app, m.active, m.messageLimitOrDefault())
+			}
+			return m, nil
+		}
 		if len(e.ReceiptIDs) > 0 {
 			for _, id := range e.ReceiptIDs {
 				if err := m.app.SaveReceipt(e.ReceiptChat, id, e.ReceiptStatus); err != nil {
 					m.err = err
 				}
+			}
+			if m.active == e.ReceiptChat {
+				return m, loadMessages(m.app, m.active, m.messageLimitOrDefault())
 			}
 		}
 	case olderMessagesMsg:
@@ -763,7 +775,11 @@ func (m model) sendReaction(emoji string) (tea.Model, tea.Cmd) {
 		if err := m.app.React(m.ctx, jid, target, emoji); err != nil {
 			return errMsg(err)
 		}
-		return statusMsg("Reacted " + emoji)
+		v, err := m.app.MessagesLimit(jid, m.messageLimitOrDefault())
+		if err != nil {
+			return errMsg(err)
+		}
+		return messagesMsg{jid: jid, messages: v}
 	}
 }
 
@@ -1908,10 +1924,17 @@ func (m model) messageLines(width int) []string {
 		block := make([]string, 0, len(wrapped))
 		for i, part := range wrapped {
 			if i == 0 {
-				block = append(block, style().Foreground(muted).Render(when)+"  "+style().Foreground(color).Bold(true).Render(who)+"  "+style().Foreground(ink).Render(part))
+				line := style().Foreground(muted).Render(when) + "  " + style().Foreground(color).Bold(true).Render(who) + "  " + style().Foreground(ink).Render(part)
+				if msg.FromMe {
+					line += "  " + tickLabel(msg.Status)
+				}
+				block = append(block, line)
 				continue
 			}
 			block = append(block, style().Foreground(ink).Render(indent+part))
+		}
+		if strings.TrimSpace(msg.Reactions) != "" {
+			block = append(block, style().Foreground(ink).Render(indent+msg.Reactions))
 		}
 		selected := m.focusMessageID != "" && msg.ID == m.focusMessageID
 		for _, line := range block {
@@ -1928,6 +1951,17 @@ func (m model) messageLines(width int) []string {
 		lines = append(lines, "")
 	}
 	return lines
+}
+
+func tickLabel(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "read", "played":
+		return style().Foreground(accent).Render("✓✓")
+	case "delivered", "received":
+		return style().Foreground(muted).Render("✓✓")
+	default:
+		return style().Foreground(muted).Render("✓")
+	}
 }
 
 func colorForSender(jid string) lipgloss.Color {

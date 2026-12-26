@@ -78,6 +78,10 @@ func New(ctx context.Context, cfg config.Config) (*Client, error) {
 			if e.Message == nil {
 				return
 			}
+			if reaction := reactionFromEvent(e); reaction != nil {
+				out.events <- domain.Event{Reaction: reaction}
+				return
+			}
 			body := messageText(unwrapMessage(e.Message))
 			if body == "" {
 				return
@@ -105,6 +109,10 @@ func New(ctx context.Context, cfg config.Config) (*Client, error) {
 						continue
 					}
 					key := web.GetKey()
+					if reaction := reactionFromHistory(jid, key.GetParticipant(), key.GetFromMe(), web.GetMessage()); reaction != nil {
+						out.events <- domain.Event{Reaction: reaction}
+						continue
+					}
 					body := messageText(unwrapMessage(web.GetMessage()))
 					if body == "" {
 						continue
@@ -118,7 +126,10 @@ func New(ctx context.Context, cfg config.Config) (*Client, error) {
 				}
 			}
 		case *events.Receipt:
-			status := string(e.Type)
+			status := receiptStatus(e.Type)
+			if status == "" {
+				break
+			}
 			for _, id := range e.MessageIDs {
 				out.events <- domain.Event{ReceiptIDs: []string{string(id)}, ReceiptChat: e.Chat.String(), ReceiptSender: e.Sender.String(), ReceiptStatus: status}
 			}
@@ -150,6 +161,40 @@ func messageText(m *waProto.Message) string {
 		return label
 	}
 	return ""
+}
+func reactionFromEvent(e *events.Message) *domain.Reaction {
+	if e == nil {
+		return nil
+	}
+	return reactionFromHistory(e.Info.Chat.String(), e.Info.Sender.String(), e.Info.IsFromMe, e.Message)
+}
+func reactionFromHistory(chatJID, sender string, fromMe bool, msg *waProto.Message) *domain.Reaction {
+	reaction := unwrapMessage(msg).GetReactionMessage()
+	if reaction == nil || reaction.GetKey() == nil || reaction.GetKey().GetID() == "" {
+		return nil
+	}
+	if sender == "" {
+		sender = chatJID
+	}
+	if fromMe {
+		sender = "me"
+	}
+	return &domain.Reaction{
+		ChatJID:   chatJID,
+		MessageID: reaction.GetKey().GetID(),
+		SenderJID: sender,
+		Emoji:     reaction.GetText(),
+	}
+}
+func receiptStatus(t types.ReceiptType) string {
+	switch t {
+	case types.ReceiptTypeDelivered:
+		return "delivered"
+	case types.ReceiptTypeRead, types.ReceiptTypePlayed:
+		return "read"
+	default:
+		return ""
+	}
 }
 func (c *Client) Events() <-chan domain.Event { return c.events }
 func (c *Client) publishConnection(state string) {

@@ -490,6 +490,27 @@ func TestNewChatListsContactsSeparately(t *testing.T) {
 	}
 }
 
+func TestMessagesShowReactionsAndDeliveryTicks(t *testing.T) {
+	m := model{
+		width:  100,
+		height: 24,
+		chats:  []domain.Chat{{JID: "111@s.whatsapp.net", Name: "Alice"}},
+		active: "111@s.whatsapp.net",
+		status: "Connected",
+		messages: []domain.Message{
+			{ID: "m1", Body: "on my way", FromMe: true, Status: "read", Reactions: "👍 2", Timestamp: time.Unix(1700000000, 0)},
+			{ID: "m2", Body: "see you", SenderJID: "111@s.whatsapp.net", Status: "received", Reactions: "❤️", Timestamp: time.Unix(1700000060, 0)},
+		},
+	}
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "✓✓") {
+		t.Fatalf("expected delivery ticks on the outgoing message:\n%s", view)
+	}
+	if !strings.Contains(view, "👍 2") || !strings.Contains(view, "❤️") {
+		t.Fatalf("expected reactions on the messages:\n%s", view)
+	}
+}
+
 func TestConnectionEventsReportLogoutRevokeAndOffline(t *testing.T) {
 	m := model{width: 100, height: 24, status: "Connected"}
 	next, _ := m.Update(incomingMsg(domain.Event{Connection: "offline"}))

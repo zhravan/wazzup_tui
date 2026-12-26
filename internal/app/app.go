@@ -158,7 +158,13 @@ func (a *Application) SendFile(ctx context.Context, jid, path, caption string) e
 	return a.Store.SaveMessage(domain.Message{ID: id, ChatJID: jid, SenderJID: "me", Body: "[file] " + filepath.Base(path), Timestamp: domainNow(), FromMe: true, Status: "sent"})
 }
 func (a *Application) React(ctx context.Context, jid string, m domain.Message, emoji string) error {
-	return a.WA.React(ctx, jid, m.SenderJID, m.ID, emoji)
+	if err := a.WA.React(ctx, jid, m.SenderJID, m.ID, emoji); err != nil {
+		return err
+	}
+	return a.Store.SaveReaction(domain.Reaction{ChatJID: jid, MessageID: m.ID, SenderJID: "me", Emoji: emoji})
+}
+func (a *Application) SaveReaction(r domain.Reaction) error {
+	return a.Store.SaveReaction(r)
 }
 func (a *Application) Attachment(m domain.Message) (domain.Attachment, error) {
 	return whatsapp.InspectAttachment(m.Raw)
