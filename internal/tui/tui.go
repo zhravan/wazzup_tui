@@ -198,19 +198,21 @@ func (m model) View() string {
 
 func (m model) renderWorkspace() string {
 	w:=m.width;h:=m.height
-	header:=style().Foreground(white).Bold(true).Render("wazzup")+
-		"  "+style().Foreground(muted).Render("WHATSAPP WORKSPACE")+
-		style().Foreground(accent).Render("  ● ")+style().Foreground(subtle).Render(m.status)
-	if m.err!=nil {header=style().Foreground(lipgloss.Color("#FF7777")).Render("! "+m.err.Error())}
-	railW:=min(max(w/3,27),38)
-	if w<90 {railW=min(max(w/3,24),32)}
-	side:=m.renderChatRail(railW,max(5,h-7))
-	mainW:=w-railW-3
+	headerTitle:=style().Foreground(white).Bold(true).Render("wazzup")
+	headerMeta:=style().Foreground(muted).Render("WHATSAPP")
+	connection:=style().Foreground(accent).Bold(true).Render("● ")+style().Foreground(subtle).Render(m.status)
+	if m.err!=nil { connection=style().Foreground(lipgloss.Color("#FF7777")).Render("! "+m.err.Error()) }
+	header:=lipgloss.JoinHorizontal(lipgloss.Center,headerTitle,"   ",headerMeta,style().Width(max(1,w-lipgloss.Width(headerTitle)-lipgloss.Width(headerMeta)-lipgloss.Width(connection)-8)).Render(""),connection)
+	railW:=min(max(w/3,32),42)
+	if w<90 {railW=min(max(w/3,25),34)}
+	panelH:=max(6,h-5)
+	mainW:=max(12,w-railW-3)
+	side:=m.renderChatRail(railW,panelH)
 	main:=""
-	if m.active=="" {main=m.renderWelcome(mainW,max(5,h-7))} else {main=m.renderConversation(mainW,max(5,h-7))}
-	body:=lipgloss.JoinHorizontal(lipgloss.Top,side,style().Foreground(soft).Render("│"),main)
+	if m.active=="" {main=m.renderWelcome(mainW,panelH)} else {main=m.renderConversation(mainW,panelH)}
+	body:=lipgloss.JoinHorizontal(lipgloss.Top,side,style().Foreground(soft).Render(" "),main)
 	footer:=m.renderFooter()
-	return lipgloss.JoinVertical(lipgloss.Left,header,style().Foreground(soft).Render(strings.Repeat("─",w)),body,style().Foreground(soft).Render(strings.Repeat("─",w)),footer)
+	return lipgloss.JoinVertical(lipgloss.Left,style().Padding(0,1).Render(header),style().Foreground(soft).Render(strings.Repeat("─",w)),body,style().Foreground(soft).Render(strings.Repeat("─",w)),footer)
 }
 
 func (m model) renderChatRail(width,height int) string {
@@ -225,33 +227,45 @@ func (m model) renderChatRail(width,height int) string {
 	if m.selected>=visible {start=m.selected-visible+1}
 	end:=min(len(m.chats),start+visible)
 	for i:=start;i<end;i++ {
-		c:=m.chats[i];name:=c.Name;if name==""{name=c.JID}
+		c:=m.chats[i];name:=chatLabel(c)
 		prefix:="  ";if i==m.selected{prefix="› "}
-		rowStyle:=style().Width(width-2).Padding(0,1)
+		rowStyle:=style().Width(max(8,width-4)).Padding(0,1)
 		if i==m.selected {rowStyle=rowStyle.Background(lipgloss.Color("#17352D")).Foreground(white).Bold(true)} else {rowStyle=rowStyle.Foreground(subtle)}
 		pin:="";if c.Pinned{pin="★ "}
-		unread:="";if c.Unread>0{unread=style().Foreground(accent).Bold(true).Render(fmt.Sprintf(" %d",c.Unread))}
-		preview:=cut(c.LastMessage,max(4,width-8-len([]rune(name))))
-		row:=rowStyle.Render(prefix+pin+cut(name,max(5,width-10))+unread+"\n"+style().Foreground(muted).Render("   "+preview))
+		unread:="";if c.Unread>0{unread=style().Foreground(accent).Bold(true).Render(fmt.Sprintf("  %d",c.Unread))}
+		nameLine:=prefix+pin+cut(name,max(5,width-13))+unread
+		preview:=cut(strings.TrimSpace(c.LastMessage),max(4,width-9))
+		if preview=="" {preview="No messages yet"}
+		row:=rowStyle.Render(nameLine+"\n  "+style().Foreground(muted).Render(preview))
 		b.WriteString(row+"\n")
 	}
 	if len(m.chats)==0 {b.WriteString(style().Foreground(muted).Render("\nNo conversations yet.\nWaiting for sync…"))}
-	return style().Width(width).Height(height).Padding(1,1).Render(b.String())
+	return style().Width(max(8,width-2)).Height(max(4,height-2)).Padding(1,1).Border(lipgloss.RoundedBorder()).BorderForeground(soft).Render(b.String())
+}
+
+func chatLabel(c domain.Chat) string {
+	if strings.TrimSpace(c.Name)!="" { return strings.TrimSpace(c.Name) }
+	identifier:=strings.Split(c.JID,"@")[0]
+	if strings.HasSuffix(c.JID,"@lid") { return "Unknown contact" }
+	if identifier=="" { return "Unknown contact" }
+	return "+"+identifier
 }
 
 func (m model) renderWelcome(width,height int) string {
-	content:=style().Foreground(white).Bold(true).Render("Your conversations, in one place")+
-		"\n\n"+style().Foreground(subtle).Render("Select a chat from the inbox to start reading and replying.")+
-		"\n\n"+style().Foreground(accent).Render("/")+"  Search messages"+
-		"\n"+style().Foreground(accent).Render("?")+"  Show all keyboard shortcuts"+
-		"\n"+style().Foreground(accent).Render("v")+"  Switch between inbox and archived"
-	return style().Width(width).Height(height).Padding(3,4).Render(content)
+	content:=style().Foreground(accent).Bold(true).Render("INBOX  /  READY")+
+		"\n\n"+style().Foreground(white).Bold(true).Render("Your chats, without the clutter.")+
+		"\n"+style().Foreground(subtle).Render("Choose a conversation from the left to open it here.")+
+		"\n\n"+style().Foreground(muted).Render("QUICK ACTIONS")+
+		"\n"+style().Foreground(accent).Bold(true).Render("/")+"  Search messages"+
+		"\n"+style().Foreground(accent).Bold(true).Render("v")+"  View archived chats"+
+		"\n"+style().Foreground(accent).Bold(true).Render("?")+"  Keyboard shortcuts"
+	return style().Width(max(8,width-2)).Height(max(4,height-2)).Padding(2,3).Border(lipgloss.RoundedBorder()).BorderForeground(soft).Render(content)
 }
 
 func (m model) renderConversation(width,height int) string {
 	var b strings.Builder
 	name:=m.active
-	for _,c:=range m.chats {if c.JID==m.active && c.Name!=""{name=c.Name;break}}
+	for _,c:=range m.chats {if c.JID==m.active {name=chatLabel(c);break}}
 	b.WriteString(style().Foreground(white).Bold(true).Render(cut(name,width-4)))
 	b.WriteString("\n"+style().Foreground(muted).Render("Conversation  ·  "+cut(m.active,width-22))+"\n\n")
 	available:=max(1,height-9)
@@ -273,7 +287,7 @@ func (m model) renderConversation(width,height int) string {
 	b.WriteString("\n"+composer+"\n")
 	b.WriteString(style().Foreground(white).Background(lipgloss.Color("#1B2831")).Padding(0,1).Width(width-6).Render("> "+m.input+"▌"))
 	b.WriteString("\n"+style().Foreground(muted).Render("Enter send  ·  /file PATH  ·  /react EMOJI  ·  /download"))
-	return style().Width(width).Height(height).Padding(1,2).Render(b.String())
+	return style().Width(max(8,width-2)).Height(max(4,height-2)).Padding(1,2).Border(lipgloss.RoundedBorder()).BorderForeground(soft).Render(b.String())
 }
 
 func (m model) renderFooter() string {
