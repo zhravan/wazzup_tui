@@ -208,7 +208,7 @@ func (m model) View() string {
 
 func (m model) renderWorkspace() string {
 	w, h := m.width, m.height
-	if w < 84 { return m.renderCompact() }
+	if w < 120 { return m.renderCompact() }
 
 	brand := style().Foreground(lipgloss.Color("#55F2A3")).Background(lipgloss.Color("#10251D")).Bold(true).Padding(0,2).Render("Wazzup")
 	meta := style().Foreground(muted).Render("WhatsApp TUI")
@@ -386,24 +386,65 @@ func (m model) renderResults() string {
 	return b.String()
 }
 func (m model) renderCompact() string {
-	if m.showHelp{return m.renderHelp()}
-	if m.searching{return m.renderSearch()}
-	if m.active!="" {
-		var b strings.Builder
-		b.WriteString(style().Bold(true).Foreground(accent).Render(cut(m.active,m.width-2))+"\n\n")
-		for _,msg:=range m.messages[max(0,len(m.messages)-max(1,m.height-8)):] {
-			who:="them";if msg.FromMe{who="you"}
-			b.WriteString(style().Foreground(muted).Render(who+" · "+msg.Timestamp.Format("15:04"))+"\n"+cut(msg.Body,m.width-2)+"\n\n")
-		}
-		b.WriteString("> "+m.input+"▌\nenter send · esc back")
-		return b.String()
-	}
+	if m.showHelp { return m.renderHelp() }
+	if m.searching { return m.renderSearch() }
+
+	width := max(24, m.width-4)
+	height := max(6, m.height-5)
 	var b strings.Builder
-	b.WriteString(style().Bold(true).Foreground(accent).Render("wazzup")+"  "+style().Foreground(muted).Render("↑/↓ move · enter open · / search · ? help · q quit")+"\n\n")
-	for i,c:=range m.chats {
-		mark:="  ";if i==m.selected{mark="› "}
-		name:=c.Name;if name==""{name=c.JID}
-		b.WriteString(mark+cut(name,m.width-4)+"\n")
+
+	if m.active != "" {
+		name := m.active
+		for _, chat := range m.chats {
+			if chat.JID == m.active { name = chatLabel(chat); break }
+		}
+		b.WriteString(style().Foreground(accent).Bold(true).Render(cut(name, width-4)))
+		b.WriteString("\n"+style().Foreground(muted).Render("Conversation  ·  esc back"))
+		b.WriteString("\n\n")
+		visible := max(1, height-8)
+		start := max(0, len(m.messages)-visible)
+		for _, msg := range m.messages[start:] {
+			who := "them"
+			if msg.FromMe { who = "you" }
+			b.WriteString(style().Foreground(muted).Render(who+" · "+msg.Timestamp.Format("15:04"))+"\n")
+			b.WriteString(cut(msg.Body, width-6)+"\n\n")
+		}
+		if len(m.messages)==0 { b.WriteString(style().Foreground(muted).Render("No messages yet. Say hello!\n\n")) }
+		b.WriteString(style().Foreground(accent).Render("MESSAGE")+"\n")
+		b.WriteString(style().Foreground(white).Background(lipgloss.Color("#171B2A")).Render("›  "+m.input+"▌"))
+		b.WriteString("\n"+style().Foreground(muted).Render("enter send  ·  /file PATH  ·  /react EMOJI  ·  /download"))
+	} else {
+		unread := 0
+		for _, chat := range m.chats { unread += chat.Unread }
+		title := "Chats"
+		if m.showArchived { title = "Archived" }
+		if m.showStarred { title = "Starred" }
+		b.WriteString(style().Foreground(accent).Bold(true).Render("WAZZUP")+"  ")
+		b.WriteString(style().Foreground(white).Bold(true).Render(title))
+		if unread>0 && !m.showArchived { b.WriteString("  "+style().Foreground(accent).Render(fmt.Sprintf("%d unread", unread))) }
+		b.WriteString("\n"+style().Foreground(muted).Render("↑/↓ navigate  ·  enter open  ·  / search  ·  tab sections  ·  ? help  ·  q quit"))
+		b.WriteString("\n\n")
+		visible := max(1, height-5)
+		start := 0
+		if m.selected>=visible { start=m.selected-visible+1 }
+		end := min(len(m.chats), start+visible)
+		for i:=start; i<end; i++ {
+			chat := m.chats[i]
+			marker := "  "
+			if i==m.selected { marker = "› " }
+			name := chatLabel(chat)
+			preview := strings.TrimSpace(chat.LastMessage)
+			if preview=="" { preview="No messages yet" }
+			when := ""
+			if !chat.LastMessageAt.IsZero() { when=chat.LastMessageAt.Format("15:04") }
+			line := marker+style().Foreground(white).Bold(i==m.selected).Render(cut(name, max(8,width-24)))
+			if when!="" { line += "  "+style().Foreground(muted).Render(when) }
+			if chat.Unread>0 { line += "  "+style().Foreground(accent).Bold(true).Render(fmt.Sprint(chat.Unread)) }
+			b.WriteString(line+"\n")
+			b.WriteString("   "+style().Foreground(muted).Render(cut(preview, max(8,width-8)))+"\n")
+		}
+		if len(m.chats)==0 { b.WriteString(style().Foreground(muted).Render("No conversations yet.")) }
 	}
-	return b.String()
+	panel := style().Width(width-6).Height(height-2).Padding(1,2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#554477")).Render(b.String())
+	return lipgloss.JoinVertical(lipgloss.Left, panel, m.renderFooter())
 }
