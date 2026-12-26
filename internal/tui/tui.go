@@ -385,33 +385,6 @@ func (m model) renderResults() string {
 	}
 	return b.String()
 }
-func (m model) renderHelp() string {
-	lines:=[]string{
-		style().Foreground(accent).Bold(true).Render("KEYBOARD SHORTCUTS"),
-		"",
-		"↑ / ↓ or j / k       Move through chats",
-		"g / G                First / last chat",
-		"enter                Open selected chat",
-		"/                    Search local message history",
-		"p                    Pin / unpin selected chat",
-		"a                    Archive selected chat",
-		"v                    Toggle inbox / archived",
-		"esc                  Back to inbox / close search",
-		"q                    Quit",
-		"",
-		style().Foreground(accent).Render("INSIDE A CONVERSATION"),
-		"Type a message       Write in the composer",
-		"enter                Send message",
-		"/file PATH           Send a file",
-		"/react EMOJI         React to the latest message",
-		"/download            Download latest attachment",
-		"ctrl+u               Clear composer",
-		"esc                  Return to inbox",
-		"",
-		style().Foreground(muted).Render("Press ? or esc to close this panel"),
-	}
-	return style().Foreground(white).Padding(2,4).Render(strings.Join(lines,"\n"))
-}
 func (m model) renderCompact() string {
 	if m.showHelp{return m.renderHelp()}
 	if m.searching{return m.renderSearch()}
