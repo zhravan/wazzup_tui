@@ -24,6 +24,9 @@ type model struct {
 	query string
 	searching bool
 	showArchived bool
+	showStarred bool
+	navFocus bool
+	navSelected int
 	showHelp bool
 	width, height int
 	status string
@@ -135,16 +138,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch key {
 		case "ctrl+c","q": return m,tea.Quit
 		case "?": m.showHelp=true
+		case "tab": m.navFocus=!m.navFocus
+		case "shift+tab": m.navFocus=!m.navFocus
 		case "/": m.searching=true;m.query="";m.results=nil
 		case "j","down":
+			if m.navFocus { if m.navSelected<4 {m.navSelected++}; return m,nil }
 			if len(m.results)>0 { if m.selected<len(m.results)-1 {m.selected++} } else if m.selected<len(m.chats)-1 {m.selected++}
 		case "k","up":
+			if m.navFocus { if m.navSelected>0 {m.navSelected--}; return m,nil }
 			if len(m.results)>0 { if m.selected>0 {m.selected--} } else if m.selected>0 {m.selected--}
 		case "esc":
 			if len(m.results)>0 {m.results=nil;m.selected=0;m.status="Connected"}
 		case "g": m.selected=0
 		case "G": if len(m.chats)>0 {m.selected=len(m.chats)-1}
 		case "enter":
+			if m.navFocus { m.navFocus=false; switch m.navSelected { case 0: m.showArchived=false; m.showStarred=false; m.selected=0; return m,loadChats(m.app,false); case 1: m.showArchived=true; m.showStarred=false; m.selected=0; return m,loadChats(m.app,true); case 2: m.showArchived=false; m.showStarred=true; m.selected=0; return m,loadChats(m.app,false); case 3: m.showHelp=true; return m,nil; case 4: return m,tea.Quit } }
 			if len(m.results)>0 {
 				idx:=clamp(m.selected,len(m.results))
 				jid:=m.results[idx].ChatJID;m.active=jid;m.results=nil
@@ -158,10 +166,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if len(m.chats)>0 {jid:=m.chats[m.selected].JID;if e:=m.app.Archive(jid,true);e!=nil{m.err=e};return m,loadChats(m.app,m.showArchived)}
 		case "p":
 			if len(m.chats)>0 {c:=m.chats[m.selected];if e:=m.app.Pin(c.JID,!c.Pinned);e!=nil{m.err=e};return m,loadChats(m.app,m.showArchived)}
-		case "v": m.showArchived=!m.showArchived;m.selected=0;return m,loadChats(m.app,m.showArchived)
+		case "v": m.showArchived=!m.showArchived;m.showStarred=false;m.selected=0;return m,loadChats(m.app,m.showArchived)
+		case "s": m.showStarred=!m.showStarred;m.showArchived=false;m.selected=0;return m,loadChats(m.app,false)
 		}
 	case chatsMsg:
 		m.chats=[]domain.Chat(v)
+		if m.showStarred { filtered:=make([]domain.Chat,0,len(m.chats)); for _,chat:=range m.chats { if chat.Pinned { filtered=append(filtered,chat) } }; m.chats=filtered }
 		if m.selected>=len(m.chats) {m.selected=max(0,len(m.chats)-1)}
 	case messagesMsg: m.messages=[]domain.Message(v)
 	case searchMsg:
@@ -197,102 +207,167 @@ func (m model) View() string {
 }
 
 func (m model) renderWorkspace() string {
-	w:=m.width;h:=m.height
-	headerTitle:=style().Foreground(white).Bold(true).Render("wazzup")
-	headerMeta:=style().Foreground(muted).Render("WHATSAPP")
-	connection:=style().Foreground(accent).Bold(true).Render("● ")+style().Foreground(subtle).Render(m.status)
-	if m.err!=nil { connection=style().Foreground(lipgloss.Color("#FF7777")).Render("! "+m.err.Error()) }
-	header:=lipgloss.JoinHorizontal(lipgloss.Center,headerTitle,"   ",headerMeta,style().Width(max(1,w-lipgloss.Width(headerTitle)-lipgloss.Width(headerMeta)-lipgloss.Width(connection)-8)).Render(""),connection)
-	railW:=min(max(w/3,32),42)
-	if w<90 {railW=min(max(w/3,25),34)}
-	panelH:=max(6,h-5)
-	mainW:=max(12,w-railW-3)
-	side:=m.renderChatRail(railW,panelH)
-	main:=""
-	if m.active=="" {main=m.renderWelcome(mainW,panelH)} else {main=m.renderConversation(mainW,panelH)}
-	body:=lipgloss.JoinHorizontal(lipgloss.Top,side,style().Foreground(soft).Render(" "),main)
-	footer:=m.renderFooter()
-	return lipgloss.JoinVertical(lipgloss.Left,style().Padding(0,1).Render(header),style().Foreground(soft).Render(strings.Repeat("─",w)),body,style().Foreground(soft).Render(strings.Repeat("─",w)),footer)
+	w, h := m.width, m.height
+	if w < 84 { return m.renderCompact() }
+
+	brand := style().Foreground(lipgloss.Color("#55F2A3")).Background(lipgloss.Color("#10251D")).Bold(true).Padding(0,2).Render("Wazzup")
+	meta := style().Foreground(muted).Render("WhatsApp TUI")
+	connection := style().Foreground(accent).Bold(true).Render("● Connected")
+	if m.err != nil { connection = style().Foreground(lipgloss.Color("#FF7777")).Render("● " + cut(m.err.Error(), 34)) }
+	header := lipgloss.JoinHorizontal(lipgloss.Center, brand, "  ", style().Foreground(muted).Render("│"), "  ", meta, style().Width(max(1,w-50)).Render(""), connection)
+	header = style().Padding(0,1).Width(w-2).Render(header)
+
+	sideW := clamp(22, max(20,w/8), 25)
+	chatW := clamp(34, max(30,w/4), 40)
+	mainW := max(24, w-sideW-chatW-6)
+	panelH := max(8,h-5)
+	side := m.renderNavigation(sideW,panelH)
+	rail := m.renderChatRail(chatW,panelH)
+	main := m.renderWelcome(mainW,panelH)
+	if m.active != "" { main = m.renderConversation(mainW,panelH) }
+	body := lipgloss.JoinHorizontal(lipgloss.Top, side, " ", rail, " ", main)
+	footer := m.renderFooter()
+	return lipgloss.JoinVertical(lipgloss.Left, header, style().Foreground(soft).Render(strings.Repeat("─",w)), body, footer)
+}
+
+func (m model) renderNavigation(width,height int) string {
+	var b strings.Builder
+	b.WriteString(style().Foreground(lipgloss.Color("#55F2A3")).Bold(true).Render("◉  Wazzup"))
+	b.WriteString("\n"+style().Foreground(muted).Render("    WhatsApp TUI"))
+	b.WriteString("\n\n"+style().Foreground(soft).Render(strings.Repeat("─",width-6))+"\n")
+	items := []struct{label, key string; active bool}{
+		{"Chats","c",!m.showArchived && !m.showStarred},
+		{"Archived","v",m.showArchived},
+		{"Starred","s",m.showStarred},
+		{"Help","?",false},
+		{"Quit","q",false},
+	}
+	for i,item := range items {
+		label := item.label
+		if item.label=="Chats" { label += fmt.Sprintf("  %d",len(m.chats)) }
+		if item.active { b.WriteString(style().Foreground(lipgloss.Color("#07130E")).Background(lipgloss.Color("#55F2A3")).Bold(true).Width(width-6).Padding(0,1).Render("● "+label)+"\n")
+		} else if m.navFocus && m.navSelected==i { b.WriteString(style().Foreground(white).Background(lipgloss.Color("#302447")).Bold(true).Width(width-6).Padding(0,1).Render("› "+label)+"\n")
+		} else { b.WriteString(style().Foreground(subtle).Width(width-6).Padding(0,1).Render("  "+label)+"\n") }
+	}
+	b.WriteString("\n"+style().Foreground(soft).Render(strings.Repeat("─",width-6)))
+	b.WriteString("\n\n"+style().Foreground(accent).Render("● ")+style().Foreground(subtle).Render("WhatsApp linked"))
+	return style().Width(width-2).Height(height-2).Padding(1,1).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#554477")).Render(b.String())
 }
 
 func (m model) renderChatRail(width,height int) string {
-	title:="CHATS";if m.showArchived{title="ARCHIVED"}
+	title := "Chats"
+	if m.showArchived { title = "Archived" }
+	if m.showStarred { title = "Starred" }
 	var b strings.Builder
-	b.WriteString(style().Foreground(accent).Bold(true).Render(title))
-	b.WriteString(style().Foreground(muted).Render("  ·  "+fmt.Sprint(len(m.chats))))
-	b.WriteString("\n"+style().Foreground(muted).Render("/ search chats"))
+	b.WriteString(style().Foreground(white).Bold(true).Render(title))
+	unread := 0
+	for _,c := range m.chats { unread += c.Unread }
+	if unread>0 && !m.showArchived { b.WriteString("  "+style().Foreground(accent).Bold(true).Render(fmt.Sprintf("(%d unread)",unread))) }
+	b.WriteString("\n"+style().Foreground(muted).Render("/  Search chats or messages"))
 	b.WriteString("\n\n")
-	visible:=max(1,height-5)
-	start:=0
-	if m.selected>=visible {start=m.selected-visible+1}
-	end:=min(len(m.chats),start+visible)
+	visible := max(1,height-6)
+	start := 0
+	if m.selected>=visible { start=m.selected-visible+1 }
+	end := min(len(m.chats),start+visible)
 	for i:=start;i<end;i++ {
-		c:=m.chats[i];name:=chatLabel(c)
-		prefix:="  ";if i==m.selected{prefix="› "}
-		rowStyle:=style().Width(max(8,width-4)).Padding(0,1)
-		if i==m.selected {rowStyle=rowStyle.Background(lipgloss.Color("#17352D")).Foreground(white).Bold(true)} else {rowStyle=rowStyle.Foreground(subtle)}
-		pin:="";if c.Pinned{pin="★ "}
-		unread:="";if c.Unread>0{unread=style().Foreground(accent).Bold(true).Render(fmt.Sprintf("  %d",c.Unread))}
-		nameLine:=prefix+pin+cut(name,max(5,width-13))+unread
-		preview:=cut(strings.TrimSpace(c.LastMessage),max(4,width-9))
-		if preview=="" {preview="No messages yet"}
-		row:=rowStyle.Render(nameLine+"\n  "+style().Foreground(muted).Render(preview))
-		b.WriteString(row+"\n")
+		chat:=m.chats[i]
+		name:=chatLabel(chat)
+		preview:=strings.TrimSpace(chat.LastMessage)
+		if preview=="" { preview="No messages yet" }
+		when:=""
+		if !chat.LastMessageAt.IsZero() { when=chat.LastMessageAt.Format("15:04") }
+		line1:=cut(name,max(6,width-13))
+		if chat.Pinned { line1="★ "+line1 }
+		if when!="" { line1 += "  "+when }
+		line2:=cut(preview,max(6,width-8))
+		row:=line1+"\n"+style().Foreground(muted).Render(line2)
+		rowStyle:=style().Width(width-6).Padding(0,1)
+		if i==m.selected { rowStyle=rowStyle.Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#55F2A3")).Foreground(white).Bold(true) } else { rowStyle=rowStyle.Foreground(subtle) }
+		if chat.Unread>0 { row += "  "+style().Foreground(accent).Bold(true).Render(fmt.Sprint(chat.Unread)) }
+		b.WriteString(rowStyle.Render(row)+"\n")
 	}
-	if len(m.chats)==0 {b.WriteString(style().Foreground(muted).Render("\nNo conversations yet.\nWaiting for sync…"))}
-	return style().Width(max(8,width-2)).Height(max(4,height-2)).Padding(1,1).Border(lipgloss.RoundedBorder()).BorderForeground(soft).Render(b.String())
+	if len(m.chats)==0 { b.WriteString("\n"+style().Foreground(muted).Render("No conversations here yet.")) }
+	return style().Width(width-2).Height(height-2).Padding(1,1).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#554477")).Render(b.String())
 }
 
 func chatLabel(c domain.Chat) string {
 	if strings.TrimSpace(c.Name)!="" { return strings.TrimSpace(c.Name) }
 	identifier:=strings.Split(c.JID,"@")[0]
-	if strings.HasSuffix(c.JID,"@lid") { return "Unknown contact" }
-	if identifier=="" { return "Unknown contact" }
+	if strings.HasSuffix(c.JID,"@lid") || identifier=="" { return "Unknown contact" }
 	return "+"+identifier
 }
 
 func (m model) renderWelcome(width,height int) string {
-	content:=style().Foreground(accent).Bold(true).Render("INBOX  /  READY")+
-		"\n\n"+style().Foreground(white).Bold(true).Render("Your chats, without the clutter.")+
-		"\n"+style().Foreground(subtle).Render("Choose a conversation from the left to open it here.")+
-		"\n\n"+style().Foreground(muted).Render("QUICK ACTIONS")+
-		"\n"+style().Foreground(accent).Bold(true).Render("/")+"  Search messages"+
-		"\n"+style().Foreground(accent).Bold(true).Render("v")+"  View archived chats"+
+	content:=style().Foreground(muted).Render("INBOX  /  READY")+"\n\n"+
+		style().Foreground(white).Bold(true).Render("Select a conversation")+
+		"\n"+style().Foreground(subtle).Render("Your messages will appear here.")+
+		"\n\n"+style().Foreground(accent).Bold(true).Render("/")+"  Search messages"+
+		"\n"+style().Foreground(accent).Bold(true).Render("Tab")+"  Navigate sidebar"+
 		"\n"+style().Foreground(accent).Bold(true).Render("?")+"  Keyboard shortcuts"
-	return style().Width(max(8,width-2)).Height(max(4,height-2)).Padding(2,3).Border(lipgloss.RoundedBorder()).BorderForeground(soft).Render(content)
+	return style().Width(width-2).Height(height-2).Padding(2,3).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#554477")).Render(content)
 }
 
 func (m model) renderConversation(width,height int) string {
 	var b strings.Builder
 	name:=m.active
-	for _,c:=range m.chats {if c.JID==m.active {name=chatLabel(c);break}}
+	for _,c:=range m.chats { if c.JID==m.active { name=chatLabel(c); break } }
 	b.WriteString(style().Foreground(white).Bold(true).Render(cut(name,width-4)))
-	b.WriteString("\n"+style().Foreground(muted).Render("Conversation  ·  "+cut(m.active,width-22))+"\n\n")
-	available:=max(1,height-9)
+	b.WriteString("\n"+style().Foreground(muted).Render("●  WhatsApp conversation  ·  End-to-end encrypted"))
+	b.WriteString("\n"+style().Foreground(soft).Render(strings.Repeat("─",max(8,width-8)))+"\n\n")
+	composerLines:=3
+	available:=max(1,height-10-composerLines)
 	start:=max(0,len(m.messages)-available)
 	for _,msg:=range m.messages[start:] {
-		who:="You";if !msg.FromMe {who="Them"}
 		when:=msg.Timestamp.Format("15:04")
-		bubble:=style().Foreground(white).Background(lipgloss.Color("#1C2A33")).Padding(0,1).Width(max(8,min(width-12,72))).Render(msg.Body)
 		if msg.FromMe {
-			b.WriteString(style().Foreground(accent).Bold(true).Render("YOU")+"  "+style().Foreground(muted).Render(when)+"\n")
-			b.WriteString(style().Align(lipgloss.Right).Width(width-4).Render(bubble)+"\n\n")
+			bubble:=style().Foreground(white).Background(lipgloss.Color("#123D2C")).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#2DAD72")).Padding(0,1).Width(max(10,min(width-14,72))).Render(msg.Body)
+			b.WriteString(style().Align(lipgloss.Right).Width(width-6).Render(bubble+"  "+style().Foreground(muted).Render(when+"  ✓✓"))+"\n\n")
 		} else {
-			b.WriteString(style().Foreground(subtle).Bold(true).Render(who)+"  "+style().Foreground(muted).Render(when)+"\n")
+			b.WriteString(style().Foreground(lipgloss.Color("#C77DFF")).Bold(true).Render(cut(msg.SenderJID,width/2))+"  "+style().Foreground(muted).Render(when)+"\n")
+			bubble:=style().Foreground(white).Background(lipgloss.Color("#202232")).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#45445C")).Padding(0,1).Width(max(10,min(width-14,72))).Render(msg.Body)
 			b.WriteString(bubble+"\n\n")
 		}
 	}
-	if len(m.messages)==0 {b.WriteString(style().Foreground(muted).Render("No messages in this conversation yet."))}
-	composer:=style().Foreground(muted).Render("MESSAGE")
-	b.WriteString("\n"+composer+"\n")
-	b.WriteString(style().Foreground(white).Background(lipgloss.Color("#1B2831")).Padding(0,1).Width(width-6).Render("> "+m.input+"▌"))
-	b.WriteString("\n"+style().Foreground(muted).Render("Enter send  ·  /file PATH  ·  /react EMOJI  ·  /download"))
-	return style().Width(max(8,width-2)).Height(max(4,height-2)).Padding(1,2).Border(lipgloss.RoundedBorder()).BorderForeground(soft).Render(b.String())
+	if len(m.messages)==0 { b.WriteString(style().Foreground(muted).Render("No messages yet. Say hello!\n")) }
+	b.WriteString("\n"+style().Foreground(muted).Render("MESSAGE")+
+		"\n"+style().Foreground(white).Background(lipgloss.Color("#171B2A")).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#55F2A3")).Padding(0,1).Width(width-8).Render("›  "+m.input+"▌")+
+		"\n"+style().Foreground(muted).Render("enter send  ·  /file PATH  ·  /react EMOJI  ·  /download"))
+	return style().Width(width-2).Height(height-2).Padding(1,2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#554477")).Render(b.String())
 }
 
 func (m model) renderFooter() string {
-	if m.active!="" {return style().Foreground(muted).Render("  esc  Back     enter  Send     ctrl+u  Clear composer     ?  Help     q  Quit")}
-	return style().Foreground(muted).Render("  ↑/↓  Navigate     enter  Open     /  Search     p  Pin     a  Archive     v  Archived     ?  Help     q  Quit")
+	keys:=[]string{"↑/↓  Navigate","enter  Open / Send","/  Search","p  Pin","a  Archive","v  Archived","?  Help","q  Quit"}
+	if m.active!="" { keys=[]string{"esc  Back","enter  Send","ctrl+u  Clear composer","?  Help","q  Quit"} }
+	if m.navFocus { keys=[]string{"↑/↓  Sidebar","enter  Select","tab  Back to chats","?  Help","q  Quit"} }
+	var b strings.Builder
+	for i,k:=range keys { if i>0 { b.WriteString(style().Foreground(soft).Render("  │  ")) }; b.WriteString(style().Foreground(lipgloss.Color("#C9B4FF")).Bold(true).Render(k)) }
+	return style().Padding(0,2).Width(m.width-4).Render(b.String())
+}
+
+func (m model) renderHelp() string {
+	lines:=[]string{
+		style().Foreground(accent).Bold(true).Render("KEYBOARD SHORTCUTS"),"",
+		"↑ / ↓ or j / k       Navigate chats",
+		"Tab / shift+tab      Focus sidebar / chat list",
+		"enter                Open selected chat / activate sidebar",
+		"/                    Search local message history",
+		"p                    Pin / unpin selected chat",
+		"a                    Archive selected chat",
+		"v                    Toggle archived chats",
+		"s                    Toggle starred chats",
+		"esc                  Back to inbox / close search",
+		"q                    Quit","",
+		style().Foreground(accent).Render("INSIDE A CONVERSATION"),
+		"Type a message       Write in the composer",
+		"enter                Send message",
+		"/file PATH           Send a file",
+		"/react EMOJI         React to latest message",
+		"/download            Download latest attachment",
+		"ctrl+u               Clear composer",
+		"esc                  Return to inbox","",
+		style().Foreground(muted).Render("Press ? or esc to close this panel"),
+	}
+	return style().Foreground(white).Padding(2,4).Render(strings.Join(lines,"\n"))
 }
 func (m model) renderSearch() string {
 	return "\n"+style().Foreground(accent).Bold(true).Render("SEARCH MESSAGES")+
