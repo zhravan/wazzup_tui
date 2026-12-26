@@ -1,6 +1,6 @@
 # wazzup
 
-Terminal WhatsApp client in Go, using the unofficial [whatsmeow](https://github.com/tulir/whatsmeow) library. Not affiliated with WhatsApp or Meta. Use a test account.
+Terminal WhatsApp client in Go, using the unofficial [whatsmeow](https://github.com/tulir/whatsmeow) library. Not affiliated with WhatsApp or Meta.
 
 ## Install
 
