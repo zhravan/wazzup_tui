@@ -225,29 +225,6 @@ func (m model) renderWorkspace() string {
 	return lipgloss.JoinVertical(lipgloss.Left,header,style().Foreground(soft).Render(strings.Repeat("─",w)),body,m.renderFooter())
 }
 
-func (m model) renderNavigation(width,height int) string {
-	var b strings.Builder
-	b.WriteString(style().Foreground(lipgloss.Color("#55F2A3")).Bold(true).Render("◉  Wazzup"))
-	b.WriteString("\n"+style().Foreground(muted).Render("    WhatsApp TUI"))
-	b.WriteString("\n\n"+style().Foreground(soft).Render(strings.Repeat("─",width-6))+"\n")
-	items := []struct{label, key string; active bool}{
-		{"Chats","c",!m.showArchived && !m.showStarred},
-		{"Archived","v",m.showArchived},
-		{"Starred","s",m.showStarred},
-		{"Help","?",false},
-		{"Quit","q",false},
-	}
-	for i,item := range items {
-		label := item.label
-		if item.label=="Chats" { label += fmt.Sprintf("  %d",len(m.chats)) }
-		if item.active { b.WriteString(style().Foreground(lipgloss.Color("#07130E")).Background(lipgloss.Color("#55F2A3")).Bold(true).Width(width-6).Padding(0,1).Render("● "+label)+"\n")
-		} else if m.navFocus && m.navSelected==i { b.WriteString(style().Foreground(white).Background(lipgloss.Color("#302447")).Bold(true).Width(width-6).Padding(0,1).Render("› "+label)+"\n")
-		} else { b.WriteString(style().Foreground(subtle).Width(width-6).Padding(0,1).Render("  "+label)+"\n") }
-	}
-	b.WriteString("\n"+style().Foreground(soft).Render(strings.Repeat("─",width-6)))
-	b.WriteString("\n\n"+style().Foreground(accent).Render("● ")+style().Foreground(subtle).Render("WhatsApp linked"))
-	return style().Width(width-2).Height(height-2).Padding(1,1).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#554477")).Render(b.String())
-}
 
 func (m model) renderChatRail(width,height int) string {
 	title := "Chats"
@@ -309,7 +286,7 @@ func (m model) renderConversation(width,height int) string {
 	titleStyle:=style().Foreground(white).Bold(true)
 	if !m.chatFocus { titleStyle=titleStyle.Foreground(accent) }
 	b.WriteString(titleStyle.Render(cut(name,width-6)))
-	b.WriteString("\n"+style().Foreground(muted).Render("Conversation  ·  "+map[bool]string{true:"Tab to focus chat list",false:"Message pane focused"}[!m.chatFocus]))
+	b.WriteString("\n"+style().Foreground(muted).Render("Conversation  ·  "+map[bool]string{true:"Message pane focused",false:"Tab to focus chat list"}[!m.chatFocus]))
 	b.WriteString("\n"+style().Foreground(soft).Render(strings.Repeat("─",max(8,width-8)))+"\n")
 
 	composerHeight:=4
