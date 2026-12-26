@@ -23,34 +23,37 @@ const (
 )
 
 type model struct {
-	ctx            context.Context
-	app            *app.Application
-	chats          []domain.Chat
-	contacts       []domain.Chat
-	messages       []domain.Message
-	results        []domain.Message
-	selected       int
-	active         string
-	input          string
-	filter         string
-	query          string
-	filtering      bool
-	searching      bool
-	composingNew   bool
-	showArchived   bool
-	showStarred    bool
-	messageScroll  int
-	focusMessageID string
-	replyToID      string
-	showHelp       bool
-	previewing     bool
-	preview        domain.Attachment
-	reacting       bool
-	reactIndex     int
-	focus          paneFocus
-	width, height  int
-	status         string
-	err            error
+	ctx              context.Context
+	app              *app.Application
+	chats            []domain.Chat
+	contacts         []domain.Chat
+	messages         []domain.Message
+	results          []domain.Message
+	selected         int
+	active           string
+	input            string
+	filter           string
+	query            string
+	filtering        bool
+	searching        bool
+	composingNew     bool
+	showArchived     bool
+	showStarred      bool
+	messageScroll    int
+	messageLimit     int
+	historyLoading   bool
+	historyExhausted bool
+	focusMessageID   string
+	replyToID        string
+	showHelp         bool
+	previewing       bool
+	preview          domain.Attachment
+	reacting         bool
+	reactIndex       int
+	focus            paneFocus
+	width, height    int
+	status           string
+	err              error
 }
 
 type chatsMsg []domain.Chat
@@ -63,6 +66,21 @@ type searchMsg []domain.Message
 type incomingMsg domain.Event
 type errMsg error
 type statusMsg string
+type olderMessagesMsg struct {
+	jid      string
+	messages []domain.Message
+	limit    int
+}
+type historyRequestedMsg struct {
+	jid   string
+	limit int
+	count int
+}
+type historyWaitMsg struct {
+	jid   string
+	limit int
+	count int
+}
 
 var (
 	accent   = lipgloss.Color("#25D366")
@@ -116,14 +134,48 @@ func loadChats(a *app.Application, archived bool) tea.Cmd {
 	}
 }
 
-func loadMessages(a *app.Application, jid string) tea.Cmd {
+func loadMessages(a *app.Application, jid string, limit int) tea.Cmd {
 	return func() tea.Msg {
-		v, e := a.Messages(jid)
+		v, e := a.MessagesLimit(jid, limit)
 		if e != nil {
 			return errMsg(e)
 		}
 		return messagesMsg{jid: jid, messages: v}
 	}
+}
+
+func (m model) messageLimitOrDefault() int {
+	if m.messageLimit > 0 {
+		return m.messageLimit
+	}
+	return 300
+}
+
+func loadOlderHistory(ctx context.Context, a *app.Application, jid string, limit int, oldest domain.Message) tea.Cmd {
+	return func() tea.Msg {
+		count, err := a.MessageCount(jid)
+		if err != nil {
+			return errMsg(err)
+		}
+		if count > limit {
+			next := limit + 300
+			msgs, loadErr := a.MessagesLimit(jid, next)
+			if loadErr != nil {
+				return errMsg(loadErr)
+			}
+			return olderMessagesMsg{jid: jid, messages: msgs, limit: next}
+		}
+		if err = a.LoadOlder(ctx, jid, oldest, 50); err != nil {
+			return errMsg(err)
+		}
+		return historyRequestedMsg{jid: jid, limit: limit, count: count}
+	}
+}
+
+func waitForHistory(jid string, limit, count int) tea.Cmd {
+	return tea.Tick(2*time.Second, func(time.Time) tea.Msg {
+		return historyWaitMsg{jid: jid, limit: limit, count: count}
+	})
 }
 
 func searchMessages(a *app.Application, q string) tea.Cmd {
@@ -229,7 +281,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.err = err
 			}
 			if m.active == e.Message.ChatJID {
-				return m, tea.Batch(loadMessages(m.app, m.active), m.markReadCmd(m.active))
+				return m, tea.Batch(loadMessages(m.app, m.active, m.messageLimitOrDefault()), m.markReadCmd(m.active))
 			}
 			return m, loadChats(m.app, m.showArchived)
 		}
@@ -240,11 +292,56 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+	case olderMessagesMsg:
+		if v.jid == m.active {
+			m.historyLoading = false
+			m.messageLimit = v.limit
+			if len(m.messages) > 0 {
+				m.focusMessageID = m.messages[0].ID
+			}
+			m.messages = v.messages
+			if m.focusMessageID != "" {
+				m = m.scrollToMessage(m.focusMessageID)
+			}
+			m.status = "Loaded older messages"
+		}
+	case historyRequestedMsg:
+		if v.jid == m.active {
+			m.historyLoading = true
+			m.messageLimit = v.limit + 50
+			m.status = "Loading older messages"
+			return m, waitForHistory(v.jid, m.messageLimit, v.count)
+		}
+	case historyWaitMsg:
+		if v.jid != m.active || m.app == nil {
+			return m, nil
+		}
+		count, err := m.app.MessageCount(v.jid)
+		if err != nil {
+			m.err = err
+			m.historyLoading = false
+			return m, nil
+		}
+		if count <= v.count {
+			m.historyLoading = false
+			m.historyExhausted = true
+			m.status = "No older messages"
+			return m, nil
+		}
+		limit := v.limit + (count - v.count)
+		m.messageLimit = limit
+		m.historyLoading = false
+		if len(m.messages) > 0 {
+			m.focusMessageID = m.messages[0].ID
+		}
+		m.status = "Loaded older messages"
+		return m, loadMessages(m.app, v.jid, limit)
 	case statusMsg:
 		m.status = string(v)
 		m.err = nil
 	case errMsg:
 		m.err = error(v)
+		m.historyLoading = false
 		m.status = "Something went wrong"
 	}
 	return m, nil
@@ -306,12 +403,12 @@ func (m model) handleKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "up":
 		if m.focus == focusMessages || m.focus == focusComposer {
 			m.focus = focusMessages
-			return m.moveMessageSelection(-1), nil
+			return m.moveMessageSelection(-1)
 		}
 		return m.moveSelection(-1)
 	case "down":
 		if m.focus == focusMessages {
-			return m.moveMessageSelection(1), nil
+			return m.moveMessageSelection(1)
 		}
 		if m.focus == focusComposer {
 			m.focus = focusMessages
@@ -320,14 +417,14 @@ func (m model) handleKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.moveSelection(1)
 	case "pgup":
 		m.focus = focusMessages
-		return m.scrollMessages(m.messagePage()), nil
+		return m.scrollMessages(m.messagePage())
 	case "pgdown":
 		m.focus = focusMessages
-		return m.scrollMessages(-m.messagePage()), nil
+		return m.scrollMessages(-m.messagePage())
 	case "home":
 		if m.focus == focusMessages {
 			m.messageScroll = m.maxMessageScroll()
-			return m, nil
+			return m.maybeLoadOlder()
 		}
 		m.selected = 0
 		if m.composingNew {
@@ -645,7 +742,7 @@ func (m model) sendReaction(emoji string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m, func() tea.Msg {
-		msgs, err := m.app.Messages(jid)
+		msgs, err := m.app.MessagesLimit(jid, m.messageLimitOrDefault())
 		if err != nil {
 			return errMsg(err)
 		}
@@ -696,14 +793,14 @@ func (m model) handleMouse(v tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m.moveSelection(-1)
 		}
 		m.focus = focusMessages
-		return m.scrollMessages(3), nil
+		return m.scrollMessages(3)
 	case tea.MouseButtonWheelDown:
 		if v.X < leftW {
 			m.focus = focusChats
 			return m.moveSelection(1)
 		}
 		m.focus = focusMessages
-		return m.scrollMessages(-3), nil
+		return m.scrollMessages(-3)
 	}
 	if v.Action != tea.MouseActionPress || v.Button != tea.MouseButtonLeft {
 		return m, nil
@@ -735,7 +832,7 @@ func (m model) handleMouse(v tea.MouseMsg) (tea.Model, tea.Cmd) {
 	return m.openSelected()
 }
 
-func (m model) scrollMessages(delta int) model {
+func (m model) scrollMessages(delta int) (tea.Model, tea.Cmd) {
 	m.messageScroll += delta
 	if m.messageScroll < 0 {
 		m.messageScroll = 0
@@ -743,7 +840,10 @@ func (m model) scrollMessages(delta int) model {
 	if maxScroll := m.maxMessageScroll(); m.messageScroll > maxScroll {
 		m.messageScroll = maxScroll
 	}
-	return m
+	if delta > 0 && m.messageScroll >= m.maxMessageScroll() {
+		return m.maybeLoadOlder()
+	}
+	return m, nil
 }
 
 func (m model) messagePage() int {
@@ -776,20 +876,32 @@ func (m model) selectedMessageIndex() int {
 	return len(m.messages) - 1
 }
 
-func (m model) moveMessageSelection(delta int) model {
+func (m model) moveMessageSelection(delta int) (tea.Model, tea.Cmd) {
 	m = m.ensureMessageSelected()
 	if len(m.messages) == 0 {
-		return m
+		return m, nil
 	}
 	idx := m.selectedMessageIndex() + delta
 	if idx < 0 {
-		idx = 0
+		m.focusMessageID = m.messages[0].ID
+		m = m.scrollToMessage(m.focusMessageID)
+		return m.maybeLoadOlder()
 	}
 	if idx >= len(m.messages) {
 		idx = len(m.messages) - 1
 	}
 	m.focusMessageID = m.messages[idx].ID
-	return m.scrollToMessage(m.focusMessageID)
+	return m.scrollToMessage(m.focusMessageID), nil
+}
+
+func (m model) maybeLoadOlder() (tea.Model, tea.Cmd) {
+	if m.app == nil || m.active == "" || m.historyLoading || m.historyExhausted || len(m.messages) == 0 {
+		return m, nil
+	}
+	m.historyLoading = true
+	m.status = "Loading older messages"
+	oldest := m.messages[0]
+	return m, loadOlderHistory(m.ctx, m.app, m.active, m.messageLimitOrDefault(), oldest)
 }
 
 func (m model) startReply() (tea.Model, tea.Cmd) {
@@ -889,13 +1001,14 @@ func (m model) archiveSelected() (tea.Model, tea.Cmd) {
 
 func (m model) sendCmd(jid, body string, reply domain.Message) tea.Cmd {
 	targetID := m.focusMessageID
+	limit := m.messageLimitOrDefault()
 	return func() tea.Msg {
 		var e error
 		switch {
 		case strings.HasPrefix(body, "/file "):
 			e = m.app.SendFile(m.ctx, jid, strings.Trim(strings.TrimSpace(strings.TrimPrefix(body, "/file ")), "\""), "")
 		case strings.HasPrefix(body, "/react "):
-			msgs, loadErr := m.app.Messages(jid)
+			msgs, loadErr := m.app.MessagesLimit(jid, limit)
 			if loadErr != nil {
 				return errMsg(loadErr)
 			}
@@ -905,7 +1018,7 @@ func (m model) sendCmd(jid, body string, reply domain.Message) tea.Cmd {
 			}
 			e = m.app.React(m.ctx, jid, target, strings.TrimSpace(strings.TrimPrefix(body, "/react ")))
 		case body == "/download" || body == "/open":
-			msgs, loadErr := m.app.Messages(jid)
+			msgs, loadErr := m.app.MessagesLimit(jid, limit)
 			if loadErr != nil {
 				return errMsg(loadErr)
 			}
@@ -935,7 +1048,7 @@ func (m model) sendCmd(jid, body string, reply domain.Message) tea.Cmd {
 		if e != nil {
 			return errMsg(e)
 		}
-		v, e := m.app.Messages(jid)
+		v, e := m.app.MessagesLimit(jid, limit)
 		if e != nil {
 			return errMsg(e)
 		}
@@ -1127,13 +1240,16 @@ func (m model) openSelected() (tea.Model, tea.Cmd) {
 	m.active = jid
 	m.messages = nil
 	m.messageScroll = 0
+	m.messageLimit = 300
+	m.historyLoading = false
+	m.historyExhausted = false
 	if m.focus == focusMessages {
 		m.focus = focusChats
 	}
 	if m.app == nil {
 		return m, nil
 	}
-	return m, tea.Batch(loadMessages(m.app, jid), m.markReadCmd(jid))
+	return m, tea.Batch(loadMessages(m.app, jid, m.messageLimit), m.markReadCmd(jid))
 }
 
 func (m model) openNewChat() (tea.Model, tea.Cmd) {
@@ -1157,7 +1273,10 @@ func (m model) openNewChat() (tea.Model, tea.Cmd) {
 		m.err = err
 		return m, nil
 	}
-	return m, tea.Batch(loadChats(m.app, m.showArchived), loadMessages(m.app, chat.JID))
+	m.messageLimit = 300
+	m.historyLoading = false
+	m.historyExhausted = false
+	return m, tea.Batch(loadChats(m.app, m.showArchived), loadMessages(m.app, chat.JID, m.messageLimit))
 }
 
 func (m model) attachmentAction(key string) (tea.Model, tea.Cmd) {

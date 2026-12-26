@@ -92,3 +92,46 @@ func TestChatsHideContactsWithoutConversation(t *testing.T) {
 		t.Fatalf("expected started chat to appear, got %#v", chats)
 	}
 }
+
+func TestMessagesLimitCanLoadOlderHistory(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	jid := "123@s.whatsapp.net"
+	for i := 0; i < 5; i++ {
+		msg := domain.Message{
+			ID:        "m" + string(rune('1'+i)),
+			ChatJID:   jid,
+			SenderJID: jid,
+			Body:      "message",
+			Timestamp: time.Unix(1700000000+int64(i), 0),
+			Status:    "received",
+		}
+		if err = s.SaveMessage(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count, err := s.MessageCount(jid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 5 {
+		t.Fatalf("expected 5 stored messages, got %d", count)
+	}
+	latest, err := s.Messages(jid, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(latest) != 2 || latest[0].ID != "m4" || latest[1].ID != "m5" {
+		t.Fatalf("expected the latest two messages, got %#v", latest)
+	}
+	older, err := s.Messages(jid, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(older) != 5 || older[0].ID != "m1" {
+		t.Fatalf("expected older history when the limit grows, got %#v", older)
+	}
+}

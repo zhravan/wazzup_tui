@@ -211,6 +211,33 @@ func (c *Client) SendReply(ctx context.Context, jid, body string, quoted domain.
 	}
 	return string(resp.ID), nil
 }
+func (c *Client) RequestHistory(ctx context.Context, chatJID string, oldest domain.Message, count int) error {
+	chat, err := types.ParseJID(chatJID)
+	if err != nil {
+		return err
+	}
+	sender := chat
+	if oldest.SenderJID != "" && oldest.SenderJID != "me" {
+		if parsed, parseErr := types.ParseJID(oldest.SenderJID); parseErr == nil {
+			sender = parsed
+		}
+	}
+	if count <= 0 {
+		count = 50
+	}
+	info := &types.MessageInfo{
+		MessageSource: types.MessageSource{
+			Chat:     chat,
+			Sender:   sender,
+			IsFromMe: oldest.FromMe,
+			IsGroup:  chat.Server == types.GroupServer,
+		},
+		ID:        types.MessageID(oldest.ID),
+		Timestamp: oldest.Timestamp,
+	}
+	_, err = c.client.SendPeerMessage(ctx, c.client.BuildHistorySyncRequest(info, count))
+	return err
+}
 func (c *Client) MarkRead(ctx context.Context, chat, sender string, ids []string, at time.Time) error {
 	to, err := types.ParseJID(chat)
 	if err != nil {

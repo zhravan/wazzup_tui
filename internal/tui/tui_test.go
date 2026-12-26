@@ -490,6 +490,34 @@ func TestNewChatListsContactsSeparately(t *testing.T) {
 	}
 }
 
+func TestSelectingOldestMessageKeepsTheChatOpen(t *testing.T) {
+	m := model{
+		width:  100,
+		height: 24,
+		chats:  []domain.Chat{{JID: "111@s.whatsapp.net", Name: "Alice"}},
+		active: "111@s.whatsapp.net",
+		focus:  focusMessages,
+		messages: []domain.Message{
+			{ID: "old", Body: "oldest local message", Timestamp: time.Unix(1700000000, 0)},
+			{ID: "new", Body: "latest local message", Timestamp: time.Unix(1700000060, 0)},
+		},
+		focusMessageID: "old",
+		messageLimit:   300,
+	}
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	got := next.(model)
+	if got.active != "111@s.whatsapp.net" || got.focusMessageID != "old" {
+		t.Fatalf("expected to stay on the oldest loaded message, active=%q focus=%q", got.active, got.focusMessageID)
+	}
+	if cmd != nil {
+		t.Fatal("without a live store, reaching the oldest message should not start a history request")
+	}
+	view := stripANSI(got.View())
+	if !strings.Contains(view, "oldest local message") {
+		t.Fatalf("expected the oldest loaded message to stay visible:\n%s", view)
+	}
+}
+
 func TestSelectedMessageTargetsAttachmentAndReply(t *testing.T) {
 	m := model{
 		width:  100,

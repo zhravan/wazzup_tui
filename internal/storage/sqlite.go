@@ -106,6 +106,12 @@ func (s *Store) Chats(includeArchived bool) ([]domain.Chat, error) {
 	return out, rows.Err()
 }
 
+func (s *Store) MessageCount(jid string) (int, error) {
+	var n int
+	err := s.DB.QueryRow(`SELECT COUNT(*) FROM messages WHERE chat_jid=?`, jid).Scan(&n)
+	return n, err
+}
+
 func (s *Store) Messages(jid string, limit int) ([]domain.Message, error) {
 	rows, err := s.DB.Query(`SELECT id,chat_jid,sender_jid,body,timestamp,from_me,status,raw FROM messages WHERE chat_jid=? ORDER BY timestamp DESC LIMIT ?`, jid, limit)
 	if err != nil {

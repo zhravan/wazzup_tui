@@ -102,7 +102,25 @@ func (a *Application) StartChat(jid, name string) error {
 	return a.Store.TouchChat(jid, strings.TrimSpace(name))
 }
 func (a *Application) Messages(jid string) ([]domain.Message, error) {
-	return a.Store.Messages(jid, 300)
+	return a.MessagesLimit(jid, 300)
+}
+func (a *Application) MessagesLimit(jid string, limit int) ([]domain.Message, error) {
+	if limit <= 0 {
+		limit = 300
+	}
+	return a.Store.Messages(jid, limit)
+}
+func (a *Application) MessageCount(jid string) (int, error) {
+	return a.Store.MessageCount(jid)
+}
+func (a *Application) LoadOlder(ctx context.Context, jid string, oldest domain.Message, count int) error {
+	if a == nil || a.WA == nil {
+		return fmt.Errorf("WhatsApp is not connected")
+	}
+	if count <= 0 {
+		count = 50
+	}
+	return a.WA.RequestHistory(ctx, jid, oldest, count)
 }
 func (a *Application) Send(ctx context.Context, jid, body string) error {
 	body = strings.TrimSpace(body)

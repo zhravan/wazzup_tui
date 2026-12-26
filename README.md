@@ -85,7 +85,7 @@ The inbox is two columns: conversations on the left, the open chat on the right.
 ## Features
 
 - QR linked-device pairing and persistent session store
-- Live text messages and initial/history sync events
+- Live text messages, initial/history sync events, and older history on scroll
 - Contact names and conversation metadata from history sync
 - Local SQLite message cache and local message search
 - Read receipts and delivery/read status updates
