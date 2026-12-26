@@ -217,8 +217,8 @@ func (m model) renderWorkspace() string {
 	header := lipgloss.JoinHorizontal(lipgloss.Center, brand, "  ", style().Foreground(muted).Render("│"), "  ", meta, style().Width(max(1,w-50)).Render(""), connection)
 	header = style().Padding(0,1).Width(w-2).Render(header)
 
-	sideW := clamp(22, max(20,w/8), 25)
-	chatW := clamp(34, max(30,w/4), 40)
+	sideW := min(25, max(20, w/8))
+	chatW := min(40, max(30, w/4))
 	mainW := max(24, w-sideW-chatW-6)
 	panelH := max(8,h-5)
 	side := m.renderNavigation(sideW,panelH)
