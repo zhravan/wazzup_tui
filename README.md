@@ -1,6 +1,12 @@
-# wazzup
+<p align="center">
+  <img src="logo.png" alt="wazzup" width="480">
+</p>
 
-Terminal WhatsApp client in Go, using the unofficial [whatsmeow](https://github.com/tulir/whatsmeow) library. Not affiliated with WhatsApp or Meta.
+<h1 align="center">wazzup</h1>
+
+<p align="center">
+Terminal WhatsApp client in Go, using the unofficial <a href="https://github.com/tulir/whatsmeow">whatsmeow</a> library. Not affiliated with WhatsApp or Meta.
+</p>
 
 ## Install
 
