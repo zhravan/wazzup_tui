@@ -34,7 +34,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err = os.MkdirAll(cfg.DataDir, 0700); err != nil {
+	if err = config.EnsurePrivateDir(cfg.DataDir); err != nil {
 		log.Fatal(err)
 	}
 	db, err := storage.Open(filepath.Join(cfg.DataDir, "wazzup.db"))
@@ -54,7 +54,9 @@ func main() {
 	}
 	if *status {
 		fmt.Printf("Data directory: %s\nSession database: %s\n", cfg.DataDir, cfg.SessionDB)
-		if _, err := os.Stat(cfg.SessionDB); os.IsNotExist(err) {
+		_, plainErr := os.Stat(cfg.SessionDB)
+		_, encErr := os.Stat(cfg.SessionDB + ".enc")
+		if os.IsNotExist(plainErr) && os.IsNotExist(encErr) {
 			fmt.Println("WhatsApp: not paired")
 		} else {
 			fmt.Println("WhatsApp: session store present (connection not checked)")

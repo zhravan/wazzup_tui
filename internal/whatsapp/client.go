@@ -19,16 +19,32 @@ import (
 )
 
 type Client struct {
-	client    *whatsmeow.Client
-	container *sqlstore.Container
-	events    chan domain.Event
-	once      sync.Once
+	client     *whatsmeow.Client
+	container  *sqlstore.Container
+	events     chan domain.Event
+	once       sync.Once
+	sessionDB  string
+	sessionKey []byte
 }
 
 func New(ctx context.Context, cfg config.Config) (*Client, error) {
+	if err := config.EnsurePrivateDir(cfg.DataDir); err != nil {
+		return nil, fmt.Errorf("protect WhatsApp data directory: %w", err)
+	}
+	key, err := config.SessionKey(cfg.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("load WhatsApp session key: %w", err)
+	}
+	if err = config.UnsealSession(cfg.SessionDB, key); err != nil {
+		return nil, fmt.Errorf("unlock WhatsApp session store: %w", err)
+	}
 	db, err := sqlstore.New(ctx, "sqlite3", "file:"+cfg.SessionDB+"?_foreign_keys=on&_journal_mode=WAL", nil)
 	if err != nil {
 		return nil, fmt.Errorf("open WhatsApp session store: %w", err)
+	}
+	if err = config.RestrictSQLite(cfg.SessionDB); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("restrict WhatsApp session store: %w", err)
 	}
 	device, err := db.GetFirstDevice(ctx)
 	if err != nil {
@@ -37,7 +53,7 @@ func New(ctx context.Context, cfg config.Config) (*Client, error) {
 	}
 	c := whatsmeow.NewClient(device, nil)
 	c.EnableAutoReconnect = true
-	out := &Client{client: c, container: db, events: make(chan domain.Event, 8192)}
+	out := &Client{client: c, container: db, events: make(chan domain.Event, 8192), sessionDB: cfg.SessionDB, sessionKey: key}
 	c.AddEventHandler(func(evt any) {
 		switch e := evt.(type) {
 		case *events.Connected, *events.KeepAliveRestored:
@@ -292,6 +308,14 @@ func (c *Client) MarkRead(ctx context.Context, chat, sender string, ids []string
 }
 func (c *Client) Logout(ctx context.Context) error { return c.client.Logout(ctx) }
 func (c *Client) Close() error {
-	c.once.Do(func() { c.client.Disconnect(); _ = c.container.Close(); close(c.events) })
-	return nil
+	var sealErr error
+	c.once.Do(func() {
+		c.client.Disconnect()
+		_ = c.container.Close()
+		close(c.events)
+		if len(c.sessionKey) > 0 && c.sessionDB != "" {
+			sealErr = config.SealSession(c.sessionDB, c.sessionKey)
+		}
+	})
+	return sealErr
 }

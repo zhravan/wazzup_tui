@@ -99,7 +99,7 @@ The inbox is two columns: conversations on the left, the open chat on the right.
 
 ## Data and privacy
 
-Application data is stored under the OS user config directory in `wazzup/` (override with `WAZZUP_DATA_DIR`). The directory contains message history and a sensitive WhatsApp session database. Restrict access to it. Never commit or share session files. Local message search does not upload content to a Wazzup server.
+Application data is stored under the OS user config directory in `wazzup/` (override with `WAZZUP_DATA_DIR`). The directory is mode `0700`. The WhatsApp session database is encrypted at rest with a local `session.key`, and session files are mode `0600` while Wazzup is running. Never commit or share session files or the session key. Local message search does not upload content to a Wazzup server.
 
 ## Releases
 

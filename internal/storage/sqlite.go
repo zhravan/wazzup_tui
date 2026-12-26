@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -36,6 +37,9 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
+	_ = os.Chmod(path, 0600)
+	_ = os.Chmod(path+"-wal", 0600)
+	_ = os.Chmod(path+"-shm", 0600)
 	return &Store{db}, nil
 }
 
