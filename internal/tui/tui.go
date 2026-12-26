@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -920,8 +921,19 @@ func (m model) listChrome() int {
 	return 0
 }
 
+func (m model) listRowHeight() int {
+	if m.composingNew {
+		return 1
+	}
+	return 2
+}
+
+func (m model) visibleChatCount() int {
+	return max(1, (m.bodyHeight()-m.listChrome())/m.listRowHeight())
+}
+
 func (m model) visibleStart() int {
-	visible := max(1, m.bodyHeight()-m.listChrome())
+	visible := m.visibleChatCount()
 	if m.selected >= visible {
 		return m.selected - visible + 1
 	}
@@ -930,8 +942,12 @@ func (m model) visibleStart() int {
 
 func (m model) chatIndexAt(y int) int {
 	// Header and rule occupy Y=0 and Y=1. The first chat row follows any
-	// one-line find or new-chat prompt.
-	return m.visibleStart() + (y - (2 + m.listChrome()))
+	// one-line find or new-chat prompt. Conversation rows are two lines tall.
+	row := y - (2 + m.listChrome())
+	if row < 0 {
+		return -1
+	}
+	return m.visibleStart() + row/m.listRowHeight()
 }
 
 func (m model) selectJID(jid string) model {
@@ -1248,12 +1264,12 @@ func (m model) termSize() (int, int) {
 
 func (m model) leftWidth() int {
 	w, _ := m.termSize()
-	leftW := 28
+	leftW := 36
 	if w < 90 {
-		leftW = 22
+		leftW = 30
 	}
 	if w < 60 {
-		leftW = 18
+		leftW = 24
 	}
 	if leftW > w/2 {
 		leftW = max(12, w/3)
@@ -1373,23 +1389,25 @@ func (m model) renderChatNames(width, height int) string {
 		b.WriteString("\n")
 	}
 
-	names := m.listRows(width)
-	visible := max(1, height-m.listChrome())
+	entries := m.listEntries(width)
+	visible := max(1, (height-m.listChrome())/m.listRowHeight())
 	start := m.visibleStart()
-	end := min(len(names), start+visible)
+	end := min(len(entries), start+visible)
 	for i := start; i < end; i++ {
-		row := exactLine(style().Foreground(dim).Render(names[i]), width)
-		if i == m.selected && m.focus == focusChats {
-			row = exactLine(style().Foreground(ink).Background(selectBg).Bold(true).Render(names[i]), width)
-		} else if i == m.selected {
-			row = exactLine(style().Foreground(ink).Render(names[i]), width)
-		}
-		b.WriteString(row)
-		if i < end-1 {
-			b.WriteString("\n")
+		for j, line := range entries[i] {
+			row := exactLine(style().Foreground(dim).Render(line), width)
+			if i == m.selected && m.focus == focusChats {
+				row = exactLine(style().Foreground(ink).Background(selectBg).Bold(true).Render(line), width)
+			} else if i == m.selected {
+				row = exactLine(style().Foreground(ink).Render(line), width)
+			}
+			b.WriteString(row)
+			if i < end-1 || j < len(entries[i])-1 {
+				b.WriteString("\n")
+			}
 		}
 	}
-	if len(names) == 0 {
+	if len(entries) == 0 {
 		empty := "no chats"
 		switch {
 		case m.composingNew && m.filter != "":
@@ -1404,24 +1422,68 @@ func (m model) renderChatNames(width, height int) string {
 	return fitPane(b.String(), width, height)
 }
 
-func (m model) listRows(width int) []string {
-	if len(m.results) > 0 && !m.composingNew {
-		rows := make([]string, 0, len(m.results))
+func (m model) listEntries(width int) [][]string {
+	if m.composingNew {
+		contacts := m.visibleContacts()
+		rows := make([][]string, 0, len(contacts))
+		for i, c := range contacts {
+			rows = append(rows, []string{m.listRow(chatLabel(c), 0, width, i == m.selected)})
+		}
+		return rows
+	}
+	if len(m.results) > 0 {
+		rows := make([][]string, 0, len(m.results))
 		for i, r := range m.results {
-			label := chatLabel(m.lookupChat(r.ChatJID))
-			if snippet := strings.TrimSpace(r.Body); snippet != "" {
-				label += "  " + oneLine(snippet)
-			}
-			rows = append(rows, m.listRow(label, 0, width, i == m.selected))
+			chat := m.lookupChat(r.ChatJID)
+			rows = append(rows, m.chatListRow(chatLabel(chat), oneLine(r.Body), r.Timestamp, 0, width, i == m.selected))
 		}
 		return rows
 	}
 	chats := m.visibleChats()
-	rows := make([]string, 0, len(chats))
+	rows := make([][]string, 0, len(chats))
 	for i, c := range chats {
-		rows = append(rows, m.listRow(chatLabel(c), c.Unread, width, i == m.selected))
+		rows = append(rows, m.chatListRow(chatLabel(c), oneLine(c.LastMessage), c.LastMessageAt, c.Unread, width, i == m.selected))
 	}
 	return rows
+}
+
+func (m model) chatListRow(name, preview string, at time.Time, unread int, width int, selected bool) []string {
+	mark := "  "
+	if selected {
+		mark = "› "
+	}
+	stamp := formatChatTime(at)
+	stampW := ansi.StringWidth(stamp)
+	gap := 0
+	if stampW > 0 {
+		gap = 1
+	}
+	nameW := max(1, width-ansi.StringWidth(mark)-stampW-gap)
+	label := cut(name, nameW)
+	pad := max(0, nameW-ansi.StringWidth(label))
+	top := mark + label + strings.Repeat(" ", pad)
+	if stamp != "" {
+		top += " " + stamp
+	}
+
+	badge := ""
+	if unread > 0 {
+		badge = fmt.Sprintf("%d", unread)
+	}
+	badgeW := ansi.StringWidth(badge)
+	badgeGap := 0
+	if badgeW > 0 {
+		badgeGap = 1
+	}
+	previewMark := "  "
+	previewW := max(1, width-ansi.StringWidth(previewMark)-badgeW-badgeGap)
+	snippet := cut(preview, previewW)
+	previewPad := max(0, previewW-ansi.StringWidth(snippet))
+	bottom := previewMark + snippet + strings.Repeat(" ", previewPad)
+	if badge != "" {
+		bottom += " " + badge
+	}
+	return []string{exactLine(top, width), exactLine(bottom, width)}
 }
 
 func (m model) listRow(name string, unread int, width int, selected bool) string {
@@ -1446,6 +1508,33 @@ func (m model) listRow(name string, unread int, width int, selected bool) string
 		row += " " + badge
 	}
 	return exactLine(row, width)
+}
+
+func formatChatTime(at time.Time) string {
+	if at.IsZero() || at.Unix() <= 0 {
+		return ""
+	}
+	local := at.Local()
+	now := time.Now()
+	if sameDay(local, now) {
+		return local.Format("15:04")
+	}
+	if sameDay(local, now.AddDate(0, 0, -1)) {
+		return "Yest"
+	}
+	if local.After(now.AddDate(0, 0, -6)) {
+		return local.Format("Mon")
+	}
+	if local.Year() == now.Year() {
+		return local.Format("2 Jan")
+	}
+	return local.Format("2 Jan 06")
+}
+
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
 }
 
 func oneLine(s string) string {

@@ -89,7 +89,7 @@ The inbox is two columns: conversations on the left, the open chat on the right.
 - Local SQLite message cache and local message search
 - Read receipts and delivery/read status updates
 - Pin/archive and unread counters
-- Conversation list separate from contacts, with a new-chat picker
+- Conversation list with last-message preview, time, and unread, separate from contacts, with a new-chat picker
 - Attachment preview, download, and open
 - Text message sending
 - Linux amd64/arm64 and macOS arm64 release binaries

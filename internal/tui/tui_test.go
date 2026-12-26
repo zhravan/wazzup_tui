@@ -11,30 +11,35 @@ import (
 	"github.com/zhravan/wazzup_tui/internal/domain"
 )
 
-func TestChatListShowsNamesOnly(t *testing.T) {
+func TestChatListShowsPreviewTimeAndUnread(t *testing.T) {
+	at := time.Unix(1700000000, 0)
 	m := model{
 		width:  100,
 		height: 30,
 		chats: []domain.Chat{
-			{JID: "111@s.whatsapp.net", Name: "Alice", LastMessage: "secret preview text", LastMessageAt: time.Unix(1700000000, 0), Unread: 3},
-			{JID: "222@g.us", Name: "Family Group", LastMessage: "group preview text"},
+			{JID: "111@s.whatsapp.net", Name: "Alice", LastMessage: "secret preview text", LastMessageAt: at, Unread: 3},
+			{JID: "222@g.us", Name: "Family Group", LastMessage: "group preview text", LastMessageAt: at},
 		},
 		selected: 0,
 		active:   "111@s.whatsapp.net",
 		status:   "Connected",
 		messages: []domain.Message{
-			{Body: "hello from alice", SenderJID: "111@s.whatsapp.net", Timestamp: time.Unix(1700000000, 0)},
+			{Body: "hello from alice", SenderJID: "111@s.whatsapp.net", Timestamp: at},
 		},
 	}
 	view := stripANSI(m.View())
-	if !strings.Contains(view, "Alice") {
+	left := leftPane(view)
+	if !strings.Contains(left, "Alice") {
 		t.Fatalf("expected chat name Alice in view:\n%s", view)
 	}
-	if !strings.Contains(view, "Family Group") {
+	if !strings.Contains(left, "Family Group") {
 		t.Fatalf("expected chat name Family Group in view:\n%s", view)
 	}
-	if strings.Contains(view, "secret preview text") || strings.Contains(view, "group preview text") {
-		t.Fatalf("chat list should show names only, got previews:\n%s", view)
+	if !strings.Contains(left, "secret preview text") || !strings.Contains(left, "group preview text") {
+		t.Fatalf("chat list should show last-message previews:\n%s", view)
+	}
+	if stamp := formatChatTime(at); stamp == "" || !strings.Contains(left, stamp) {
+		t.Fatalf("chat list should show last-message time %q:\n%s", stamp, view)
 	}
 	if !strings.Contains(view, "hello from alice") {
 		t.Fatalf("expected selected chat window to show messages:\n%s", view)
@@ -42,7 +47,7 @@ func TestChatListShowsNamesOnly(t *testing.T) {
 	if strings.Contains(view, "Tab switch pane") || strings.Contains(view, "Type a message and press Enter") {
 		t.Fatalf("chrome should stay out of the way:\n%s", view)
 	}
-	if !strings.Contains(view, "3") {
+	if !strings.Contains(left, "3") {
 		t.Fatalf("expected unread count on the chat row:\n%s", view)
 	}
 }
@@ -289,7 +294,10 @@ func TestChatClickSelectsTheClickedRow(t *testing.T) {
 	if got := m.chatIndexAt(2); got != 0 {
 		t.Fatalf("expected the first chat row to be index 0, got %d", got)
 	}
-	if got := m.chatIndexAt(3); got != 1 {
+	if got := m.chatIndexAt(3); got != 0 {
+		t.Fatalf("expected the preview line of the first chat to stay index 0, got %d", got)
+	}
+	if got := m.chatIndexAt(4); got != 1 {
 		t.Fatalf("expected the second chat row to be index 1, got %d", got)
 	}
 }
