@@ -96,3 +96,12 @@ jobs:
           generate_release_notes: true
           files: |
             dist/*
+      - name: Verify published release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.new_tag }}
+        run: |
+          mkdir -p verify
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verify
+          cd verify
+          sha256sum -c checksums.txt
