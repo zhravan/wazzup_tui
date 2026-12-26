@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/zhravan/wazzup_tui/internal/domain"
+	"github.com/zhravan/wazzup/internal/domain"
 	"go.mau.fi/whatsmeow/types"
 )
 

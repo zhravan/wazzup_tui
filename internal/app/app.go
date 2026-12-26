@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/zhravan/wazzup_tui/internal/domain"
-	"github.com/zhravan/wazzup_tui/internal/storage"
-	"github.com/zhravan/wazzup_tui/internal/whatsapp"
+	"github.com/zhravan/wazzup/internal/domain"
+	"github.com/zhravan/wazzup/internal/storage"
+	"github.com/zhravan/wazzup/internal/whatsapp"
 )
 
 type Application struct {

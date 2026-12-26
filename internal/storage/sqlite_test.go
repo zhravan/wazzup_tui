@@ -1,7 +1,7 @@
 package storage
 
 import (
-	"github.com/zhravan/wazzup_tui/internal/domain"
+	"github.com/zhravan/wazzup/internal/domain"
 	"path/filepath"
 	"testing"
 	"time"

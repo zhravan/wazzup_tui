@@ -10,8 +10,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/zhravan/wazzup_tui/internal/app"
-	"github.com/zhravan/wazzup_tui/internal/domain"
+	"github.com/zhravan/wazzup/internal/app"
+	"github.com/zhravan/wazzup/internal/domain"
 )
 
 type paneFocus int

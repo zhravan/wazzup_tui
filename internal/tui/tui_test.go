@@ -8,7 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/zhravan/wazzup_tui/internal/domain"
+	"github.com/zhravan/wazzup/internal/domain"
 )
 
 func TestChatListShowsPreviewTimeAndUnread(t *testing.T) {

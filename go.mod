@@ -1,4 +1,4 @@
-module github.com/zhravan/wazzup_tui
+module github.com/zhravan/wazzup
 
 go 1.26.0
 

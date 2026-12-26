@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="zhravan/wazzup_tui"
+REPO="zhravan/wazzup"
 VERSION="${WAZZUP_VERSION:-latest}"
 INSTALL_DIR="${WAZZUP_INSTALL_DIR:-$HOME/.local/bin}"
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"

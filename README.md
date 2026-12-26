@@ -5,14 +5,14 @@ Terminal WhatsApp client in Go, using the unofficial [whatsmeow](https://github.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zhravan/wazzup_tui/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/zhravan/wazzup/main/install.sh | bash
 ```
 
 Or from source (Go 1.26+ and a C compiler):
 
 ```sh
-git clone https://github.com/zhravan/wazzup_tui.git
-cd wazzup_tui
+git clone https://github.com/zhravan/wazzup.git
+cd wazzup
 make install
 ```
 
