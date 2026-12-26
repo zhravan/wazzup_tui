@@ -50,6 +50,11 @@ if [ "$VERSION" = "latest" ]; then
   # Avoid a noisy 404 when the repository has not published its first release.
   if ! download "$RELEASE_API" "$TMP/release.json" 2>/dev/null; then
     install_from_source
+    case ":$PATH:" in
+      *":$INSTALL_DIR:"*) ;;
+      *) echo "Add this to your shell profile: export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
+    esac
+    echo "Run: wazzup"
     exit 0
   fi
 else
