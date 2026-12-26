@@ -250,6 +250,40 @@ func TestSearchHitScrollsToMatchingMessage(t *testing.T) {
 	}
 }
 
+func TestChatListDoesNotRepeatTheSameChat(t *testing.T) {
+	m := model{
+		width:  80,
+		height: 20,
+		status: "Connected",
+		focus:  focusChats,
+		chats: []domain.Chat{
+			{JID: "1@g.us", Name: "Aitools.29"},
+			{JID: "1@g.us", Name: "Aitools.29"},
+			{JID: "2@g.us", Name: "MICROSOFT OA  -1"},
+			{JID: "3@g.us", Name: "Firmware Discussions"},
+			{JID: "4@g.us", Name: "🎀Liya🎀"},
+		},
+		selected: 0,
+		active:   "1@g.us",
+	}
+	next, _ := m.Update(chatsMsg(m.chats))
+	got := next.(model)
+	if len(got.chats) != 4 {
+		t.Fatalf("expected duplicate JIDs to collapse to 4 chats, got %d", len(got.chats))
+	}
+	plain := stripANSI(got.View())
+	left := leftPane(plain)
+	if strings.Count(left, "Aitools.29") != 1 {
+		t.Fatalf("chat list repeated Aitools.29:\n%s", plain)
+	}
+	if strings.Count(left, "MICROSOFT OA") != 1 {
+		t.Fatalf("chat list repeated MICROSOFT OA:\n%s", plain)
+	}
+	if strings.Count(left, "Firmware Discussions") != 1 {
+		t.Fatalf("chat list repeated Firmware Discussions:\n%s", plain)
+	}
+}
+
 func TestChatClickSelectsTheClickedRow(t *testing.T) {
 	m := model{width: 100, height: 30}
 	if got := m.chatIndexAt(2); got != 0 {
@@ -488,6 +522,19 @@ func TestSelectingChatOpensWindow(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("expected no load command when app is unset")
 	}
+}
+
+func leftPane(view string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(view, "\n") {
+		if i := strings.Index(line, "│"); i >= 0 {
+			b.WriteString(line[:i])
+		} else {
+			b.WriteString(line)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
 }
 
 func stripANSI(s string) string {

@@ -89,12 +89,17 @@ func (s *Store) Chats(includeArchived bool) ([]domain.Chat, error) {
 	}
 	defer rows.Close()
 	var out []domain.Chat
+	seen := map[string]bool{}
 	for rows.Next() {
 		var c domain.Chat
 		var ts int64
 		if err := rows.Scan(&c.JID, &c.Name, &c.LastMessage, &ts, &c.Unread, &c.Archived, &c.Pinned); err != nil {
 			return nil, err
 		}
+		if seen[c.JID] {
+			continue
+		}
+		seen[c.JID] = true
 		c.LastMessageAt = time.Unix(ts, 0)
 		out = append(out, c)
 	}

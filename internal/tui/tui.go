@@ -167,7 +167,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.composingNew {
 			return m, nil
 		}
-		m.chats = []domain.Chat(v)
+		m.chats = dedupeChats([]domain.Chat(v))
 		if m.showStarred {
 			filtered := make([]domain.Chat, 0, len(m.chats))
 			for _, chat := range m.chats {
@@ -1184,6 +1184,33 @@ func looksLikeID(s string) bool {
 	return true
 }
 
+func dedupeChats(chats []domain.Chat) []domain.Chat {
+	seen := make(map[string]int, len(chats))
+	out := make([]domain.Chat, 0, len(chats))
+	for _, chat := range chats {
+		if chat.JID == "" {
+			continue
+		}
+		if i, ok := seen[chat.JID]; ok {
+			if strings.TrimSpace(out[i].Name) == "" && strings.TrimSpace(chat.Name) != "" {
+				out[i].Name = chat.Name
+			}
+			if chat.LastMessageAt.After(out[i].LastMessageAt) {
+				out[i].LastMessage = chat.LastMessage
+				out[i].LastMessageAt = chat.LastMessageAt
+			}
+			if chat.Unread > out[i].Unread {
+				out[i].Unread = chat.Unread
+			}
+			out[i].Pinned = out[i].Pinned || chat.Pinned
+			continue
+		}
+		seen[chat.JID] = len(out)
+		out = append(out, chat)
+	}
+	return out
+}
+
 func (m model) lookupChat(jid string) domain.Chat {
 	for _, c := range m.chats {
 		if c.JID == jid {
@@ -1351,11 +1378,11 @@ func (m model) renderChatNames(width, height int) string {
 	start := m.visibleStart()
 	end := min(len(names), start+visible)
 	for i := start; i < end; i++ {
-		row := style().Width(width).MaxWidth(width).Foreground(dim).Render(names[i])
+		row := exactLine(style().Foreground(dim).Render(names[i]), width)
 		if i == m.selected && m.focus == focusChats {
-			row = style().Width(width).MaxWidth(width).Foreground(ink).Background(selectBg).Bold(true).Render(names[i])
+			row = exactLine(style().Foreground(ink).Background(selectBg).Bold(true).Render(names[i]), width)
 		} else if i == m.selected {
-			row = style().Width(width).MaxWidth(width).Foreground(ink).Render(names[i])
+			row = exactLine(style().Foreground(ink).Render(names[i]), width)
 		}
 		b.WriteString(row)
 		if i < end-1 {
