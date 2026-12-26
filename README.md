@@ -57,16 +57,29 @@ Scan the QR shown in the terminal using WhatsApp > Linked Devices > Link a Devic
 
 ## Keyboard shortcuts
 
+The inbox is two columns: conversations on the left, the open chat on the right. The status line shows the current mode. Press **?** for the full key list.
+
 | Key | Action |
 |---|---|
-| j / ↓, k / ↑ | Navigate inbox |
-| Enter | Open chat / send message |
-| / | Search local messages |
-| p | Pin selected chat |
-| a | Archive selected chat |
-| v | Toggle archived inbox |
-| Esc | Go back / clear results |
-| q | Quit |
+| ← / → | Switch between the chat list and the message pane |
+| Tab / Shift+Tab | Cycle chats, messages, and the composer |
+| ↑ / ↓ | Move chats, or scroll messages, depending on the focused pane |
+| Page Up / Page Down | Scroll messages by a page |
+| Type | Write a message |
+| Enter | Send, or start writing from the chat list |
+| Esc | Clear the message box or return to the chat list |
+| Ctrl+N | Start a new chat from contacts |
+| / or Ctrl+F | Find a chat by name |
+| ? or F1 | Help |
+| F4 | Search message text |
+| p / d / o | Preview, download, or open the latest attachment in the open chat |
+| /react or r | Pick an emoji and react to the latest message |
+| Ctrl+P | Pin or unpin the selected chat |
+| Ctrl+A | Archive the selected chat |
+| F2 | Show or hide archived chats |
+| F3 | Show or hide pinned chats |
+| F1 | Help |
+| Ctrl+C | Quit |
 
 ## Features
 
@@ -76,6 +89,8 @@ Scan the QR shown in the terminal using WhatsApp > Linked Devices > Link a Devic
 - Local SQLite message cache and local message search
 - Read receipts and delivery/read status updates
 - Pin/archive and unread counters
+- Conversation list separate from contacts, with a new-chat picker
+- Attachment preview, download, and open
 - Text message sending
 - Linux amd64/arm64 and macOS arm64 release binaries
 - SHA-256 verified installer

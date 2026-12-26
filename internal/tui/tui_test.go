@@ -1,0 +1,510 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/zhravan/wazzup_tui/internal/domain"
+)
+
+func TestChatListShowsNamesOnly(t *testing.T) {
+	m := model{
+		width:  100,
+		height: 30,
+		chats: []domain.Chat{
+			{JID: "111@s.whatsapp.net", Name: "Alice", LastMessage: "secret preview text", LastMessageAt: time.Unix(1700000000, 0), Unread: 3},
+			{JID: "222@g.us", Name: "Family Group", LastMessage: "group preview text"},
+		},
+		selected: 0,
+		active:   "111@s.whatsapp.net",
+		status:   "Connected",
+		messages: []domain.Message{
+			{Body: "hello from alice", SenderJID: "111@s.whatsapp.net", Timestamp: time.Unix(1700000000, 0)},
+		},
+	}
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "Alice") {
+		t.Fatalf("expected chat name Alice in view:\n%s", view)
+	}
+	if !strings.Contains(view, "Family Group") {
+		t.Fatalf("expected chat name Family Group in view:\n%s", view)
+	}
+	if strings.Contains(view, "secret preview text") || strings.Contains(view, "group preview text") {
+		t.Fatalf("chat list should show names only, got previews:\n%s", view)
+	}
+	if !strings.Contains(view, "hello from alice") {
+		t.Fatalf("expected selected chat window to show messages:\n%s", view)
+	}
+	if strings.Contains(view, "Tab switch pane") || strings.Contains(view, "Type a message and press Enter") {
+		t.Fatalf("chrome should stay out of the way:\n%s", view)
+	}
+	if !strings.Contains(view, "3") {
+		t.Fatalf("expected unread count on the chat row:\n%s", view)
+	}
+}
+
+func TestGroupChatShowsSenderAndKind(t *testing.T) {
+	m := model{
+		width:  100,
+		height: 30,
+		chats: []domain.Chat{
+			{JID: "111@s.whatsapp.net", Name: "Alice"},
+			{JID: "222@g.us", Name: "Family Group"},
+		},
+		selected: 1,
+		active:   "222@g.us",
+		status:   "Connected",
+		messages: []domain.Message{
+			{Body: "hello group", SenderJID: "111@s.whatsapp.net", Timestamp: time.Unix(1700000000, 0)},
+		},
+	}
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "Family Group") {
+		t.Fatalf("expected group chat window title:\n%s", view)
+	}
+	if strings.Contains(view, "Group chat") {
+		t.Fatalf("group kind label should stay off the message pane:\n%s", view)
+	}
+	if !strings.Contains(view, "Alice") {
+		t.Fatalf("expected group messages to show sender name:\n%s", view)
+	}
+	if !strings.Contains(view, "hello group") {
+		t.Fatalf("expected group message body:\n%s", view)
+	}
+}
+
+func TestOwnMessagesAlignRightAndSendersUseColors(t *testing.T) {
+	m := model{
+		width:  100,
+		height: 24,
+		chats: []domain.Chat{
+			{JID: "111@s.whatsapp.net", Name: "Alice"},
+			{JID: "222@g.us", Name: "Family Group"},
+		},
+		selected: 1,
+		active:   "222@g.us",
+		status:   "Connected",
+		messages: []domain.Message{
+			{Body: "hello from alice", SenderJID: "111@s.whatsapp.net", Timestamp: time.Unix(1700000000, 0)},
+			{Body: "hello from bob", SenderJID: "333@s.whatsapp.net", Timestamp: time.Unix(1700000060, 0)},
+			{Body: "hello from me", FromMe: true, Timestamp: time.Unix(1700000120, 0)},
+		},
+	}
+	view := m.View()
+	plain := stripANSI(view)
+	var aliceLine, mineLine string
+	for _, line := range strings.Split(plain, "\n") {
+		if strings.Contains(line, "hello from alice") {
+			aliceLine = line
+		}
+		if strings.Contains(line, "hello from me") {
+			mineLine = line
+		}
+	}
+	if aliceLine == "" || mineLine == "" {
+		t.Fatalf("expected both sides of the conversation:\n%s", plain)
+	}
+	aliceAt := strings.Index(aliceLine, "hello from alice")
+	mineAt := strings.Index(mineLine, "hello from me")
+	if aliceAt < 0 || mineAt < 0 || mineAt <= aliceAt {
+		t.Fatalf("expected own messages on the right and incoming messages on the left:\n%s", plain)
+	}
+	if colorForSender("111@s.whatsapp.net") == colorForSender("333@s.whatsapp.net") {
+		t.Fatal("expected different participants to get different colors")
+	}
+	if !strings.Contains(view, "hello from alice") || !strings.Contains(view, "hello from me") {
+		t.Fatalf("expected colored sender messages to render:\n%s", plain)
+	}
+	aliceIdx, bobIdx := -1, -1
+	plainLines := strings.Split(plain, "\n")
+	for i, line := range plainLines {
+		if strings.Contains(line, "hello from alice") {
+			aliceIdx = i
+		}
+		if strings.Contains(line, "hello from bob") {
+			bobIdx = i
+		}
+	}
+	if aliceIdx < 0 || bobIdx != aliceIdx+2 || strings.TrimSpace(strings.Split(plainLines[aliceIdx+1], "│")[len(strings.Split(plainLines[aliceIdx+1], "│"))-1]) != "" {
+		t.Fatalf("expected a blank line between messages:\n%s", plain)
+	}
+}
+
+func TestReactCommandOpensEmojiPicker(t *testing.T) {
+	m := model{
+		width:  100,
+		height: 24,
+		chats:  []domain.Chat{{JID: "111@s.whatsapp.net", Name: "Alice"}},
+		active: "111@s.whatsapp.net",
+		input:  "/react",
+		focus:  focusComposer,
+		messages: []domain.Message{
+			{ID: "m1", Body: "hello", Timestamp: time.Unix(1700000000, 0)},
+		},
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	got := next.(model)
+	if !got.reacting {
+		t.Fatal("expected /react to open the emoji picker")
+	}
+	view := stripANSI(got.View())
+	if !strings.Contains(view, "react") || !strings.Contains(view, "👍") {
+		t.Fatalf("expected emoji choices in the chat window:\n%s", view)
+	}
+	if !strings.Contains(view, "Alice") {
+		t.Fatalf("chat list should stay visible during react:\n%s", view)
+	}
+	next, _ = got.Update(tea.KeyMsg{Type: tea.KeyRight})
+	picked := next.(model)
+	if picked.reactIndex != 1 {
+		t.Fatalf("expected right arrow to move the emoji selection, got %d", picked.reactIndex)
+	}
+	next, _ = picked.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	sent := next.(model)
+	if sent.reacting {
+		t.Fatal("expected enter to close the emoji picker")
+	}
+}
+
+func TestTypingWritesWithoutModeSwitch(t *testing.T) {
+	m := model{
+		width:  100,
+		height: 30,
+		chats: []domain.Chat{
+			{JID: "111@s.whatsapp.net", Name: "Alice"},
+		},
+		active: "111@s.whatsapp.net",
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("h")})
+	got := next.(model)
+	if got.input != "h" {
+		t.Fatalf("expected typing to write a message immediately, got %q", got.input)
+	}
+	next, _ = got.Update(tea.KeyMsg{Type: tea.KeySpace})
+	got = next.(model)
+	next, _ = got.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("i")})
+	got = next.(model)
+	if got.input != "h i" {
+		t.Fatalf("expected space to be typed into the message, got %q", got.input)
+	}
+}
+
+func TestChatReloadKeepsOpenConversation(t *testing.T) {
+	m := model{
+		chats: []domain.Chat{
+			{JID: "111@s.whatsapp.net", Name: "Alice"},
+			{JID: "222@g.us", Name: "Family Group"},
+		},
+		selected: 0,
+		active:   "111@s.whatsapp.net",
+	}
+	next, _ := m.Update(chatsMsg{
+		{JID: "222@g.us", Name: "Family Group"},
+		{JID: "111@s.whatsapp.net", Name: "Alice"},
+	})
+	got := next.(model)
+	if got.active != "111@s.whatsapp.net" || got.selected != 1 {
+		t.Fatalf("expected the open chat to stay selected after reload, selected=%d active=%q", got.selected, got.active)
+	}
+}
+
+func TestSearchHitScrollsToMatchingMessage(t *testing.T) {
+	messages := []domain.Message{
+		{ID: "m1", ChatJID: "111@s.whatsapp.net", Body: "first hit", Timestamp: time.Unix(1700000000, 0)},
+	}
+	for i := 0; i < 20; i++ {
+		messages = append(messages, domain.Message{
+			ID:        fmt.Sprintf("later-%d", i),
+			ChatJID:   "111@s.whatsapp.net",
+			Body:      fmt.Sprintf("later message %d", i),
+			Timestamp: time.Unix(1700000060+int64(i), 0),
+		})
+	}
+	m := model{
+		width:  100,
+		height: 24,
+		chats:  []domain.Chat{{JID: "111@s.whatsapp.net", Name: "Alice"}},
+		active: "111@s.whatsapp.net",
+		results: []domain.Message{
+			{ID: "m1", ChatJID: "111@s.whatsapp.net", Body: "first hit"},
+			{ID: "later-0", ChatJID: "111@s.whatsapp.net", Body: "later message 0"},
+		},
+		selected: 0,
+		messages: messages,
+	}
+	next, _ := m.openSelected()
+	got := next.(model)
+	if got.focusMessageID != "m1" {
+		t.Fatalf("expected the first search hit to be focused, got %q", got.focusMessageID)
+	}
+	if got.messageScroll == 0 {
+		t.Fatal("expected opening an older search hit to scroll away from the latest messages")
+	}
+	view := stripANSI(got.View())
+	if !strings.Contains(view, "first hit") {
+		t.Fatalf("expected the matching message to be visible:\n%s", view)
+	}
+}
+
+func TestChatClickSelectsTheClickedRow(t *testing.T) {
+	m := model{width: 100, height: 30}
+	if got := m.chatIndexAt(2); got != 0 {
+		t.Fatalf("expected the first chat row to be index 0, got %d", got)
+	}
+	if got := m.chatIndexAt(3); got != 1 {
+		t.Fatalf("expected the second chat row to be index 1, got %d", got)
+	}
+}
+
+func TestArrowKeysChangeChat(t *testing.T) {
+	m := model{
+		width:  100,
+		height: 30,
+		chats: []domain.Chat{
+			{JID: "111@s.whatsapp.net", Name: "Alice"},
+			{JID: "222@g.us", Name: "Family Group"},
+		},
+		selected: 0,
+		active:   "111@s.whatsapp.net",
+		focus:    focusChats,
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	got := next.(model)
+	if got.selected != 1 || got.active != "222@g.us" {
+		t.Fatalf("expected down arrow to open the next chat, selected=%d active=%q", got.selected, got.active)
+	}
+}
+
+func TestArrowKeysScrollMessagesWhenChatPaneFocused(t *testing.T) {
+	msgs := make([]domain.Message, 0, 30)
+	for i := 0; i < 30; i++ {
+		msgs = append(msgs, domain.Message{
+			Body:      fmt.Sprintf("message %d with enough text to take a line", i),
+			FromMe:    i%2 == 0,
+			Timestamp: time.Unix(1700000000+int64(i), 0),
+		})
+	}
+	m := model{
+		width:    100,
+		height:   24,
+		chats:    []domain.Chat{{JID: "111@s.whatsapp.net", Name: "Alice"}},
+		selected: 0,
+		active:   "111@s.whatsapp.net",
+		focus:    focusChats,
+		messages: msgs,
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	focused := next.(model)
+	if focused.focus != focusMessages {
+		t.Fatalf("expected right arrow to focus the message pane, got %v", focused.focus)
+	}
+	next, _ = focused.Update(tea.KeyMsg{Type: tea.KeyUp})
+	scrolled := next.(model)
+	if scrolled.selected != 0 || scrolled.active != "111@s.whatsapp.net" {
+		t.Fatalf("scrolling messages should not change the selected chat")
+	}
+	if scrolled.messageScroll == 0 {
+		t.Fatalf("expected up arrow to scroll toward older messages")
+	}
+	view := stripANSI(scrolled.View())
+	if !strings.Contains(view, "Alice") {
+		t.Fatalf("both windows should stay visible while scrolling:\n%s", view)
+	}
+}
+
+func TestBothWindowsStayVisibleWithLongMessages(t *testing.T) {
+	long := strings.Repeat("This is a long wrapped message that must stay inside the chat window. ", 12)
+	m := model{
+		width:  80,
+		height: 24,
+		chats: []domain.Chat{
+			{JID: "111@s.whatsapp.net", Name: "Alice"},
+			{JID: "222@g.us", Name: "Family Group"},
+		},
+		selected: 1,
+		active:   "222@g.us",
+		status:   "Connected",
+		messages: []domain.Message{
+			{Body: long, SenderJID: "111@s.whatsapp.net", Timestamp: time.Unix(1700000000, 0)},
+			{Body: long, FromMe: true, Timestamp: time.Unix(1700000060, 0)},
+		},
+	}
+	assertBothWindows(t, m, "Family Group")
+}
+
+func TestBothWindowsStayVisibleDuringHelpAndSearch(t *testing.T) {
+	base := model{
+		width:  90,
+		height: 24,
+		chats: []domain.Chat{
+			{JID: "111@s.whatsapp.net", Name: "Alice"},
+			{JID: "222@g.us", Name: "Family Group"},
+		},
+		selected: 0,
+		active:   "111@s.whatsapp.net",
+		status:   "Connected",
+		messages: []domain.Message{
+			{Body: "hello from alice", SenderJID: "111@s.whatsapp.net", Timestamp: time.Unix(1700000000, 0)},
+		},
+	}
+
+	help := base
+	help.showHelp = true
+	assertBothWindows(t, help, "Alice")
+	if !strings.Contains(stripANSI(help.View()), "keys") {
+		t.Fatalf("expected help to appear in the chat window:\n%s", stripANSI(help.View()))
+	}
+
+	search := base
+	search.searching = true
+	search.query = "hello"
+	assertBothWindows(t, search, "Alice")
+	if !strings.Contains(stripANSI(search.View()), "search") {
+		t.Fatalf("expected search to appear in the chat window:\n%s", stripANSI(search.View()))
+	}
+}
+
+func assertBothWindows(t *testing.T, m model, openChat string) {
+	t.Helper()
+	view := stripANSI(m.View())
+	lines := strings.Split(view, "\n")
+	if len(lines) > m.height {
+		t.Fatalf("view has %d lines, taller than terminal height %d:\n%s", len(lines), m.height, view)
+	}
+	if !strings.Contains(view, "Alice") || !strings.Contains(view, "Family Group") {
+		t.Fatalf("chat names disappeared from the left window:\n%s", view)
+	}
+	if !strings.Contains(view, openChat) {
+		t.Fatalf("open chat window disappeared:\n%s", view)
+	}
+	if !strings.Contains(view, "│") {
+		t.Fatalf("two-column divider disappeared:\n%s", view)
+	}
+}
+
+func TestViewLinesStayInsideTerminal(t *testing.T) {
+	m := model{
+		width:  80,
+		height: 20,
+		status: "Connected",
+		focus:  focusChats,
+		chats: []domain.Chat{
+			{JID: "1@g.us", Name: "🎀Liya🎀"},
+			{JID: "2@g.us", Name: "PEP: Food🥣🥑🧋🧆"},
+			{JID: "3@g.us", Name: "🏡Maaliyam veedu family🙈"},
+			{JID: "4@s.whatsapp.net", Name: "Ranjith LP"},
+		},
+		selected: 1,
+		active:   "2@g.us",
+		messages: []domain.Message{
+			{Body: "How can this feature be edited to remove a 15 min gap?", SenderJID: "1@g.us", Timestamp: time.Unix(1700000000, 0)},
+			{Body: "Okay, noted. We will be adding the option for 0 minutes.", FromMe: true, Timestamp: time.Unix(1700000600, 0)},
+		},
+	}
+	view := m.View()
+	lines := strings.Split(view, "\n")
+	if len(lines) != m.height {
+		t.Fatalf("expected exactly %d lines, got %d", m.height, len(lines))
+	}
+	for i, line := range lines {
+		if w := ansi.StringWidth(line); w > m.width {
+			t.Fatalf("line %d is %d columns wide, wider than %d: %q", i, w, m.width, stripANSI(line))
+		}
+	}
+	plain := stripANSI(view)
+	if strings.Count(plain, "PEP: Food") < 1 {
+		t.Fatalf("open chat title disappeared:\n%s", plain)
+	}
+}
+
+func TestNewChatListsContactsSeparately(t *testing.T) {
+	m := model{
+		width:        100,
+		height:       30,
+		composingNew: true,
+		contacts: []domain.Chat{
+			{JID: "111@s.whatsapp.net", Name: "Alice Contact"},
+			{JID: "333@s.whatsapp.net", Name: "Bob Contact"},
+		},
+		chats: []domain.Chat{
+			{JID: "222@g.us", Name: "Family Group"},
+		},
+		status: "Choose a contact to start a chat",
+	}
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "pick a contact") {
+		t.Fatalf("expected new chat setup:\n%s", view)
+	}
+	if !strings.Contains(view, "Alice Contact") || !strings.Contains(view, "Bob Contact") {
+		t.Fatalf("expected contacts in the new chat list:\n%s", view)
+	}
+	if strings.Contains(view, "Family Group") {
+		t.Fatalf("new chat list should not show existing chats:\n%s", view)
+	}
+}
+
+func TestAttachmentPreviewStaysInChatWindow(t *testing.T) {
+	m := model{
+		width:  100,
+		height: 30,
+		chats:  []domain.Chat{{JID: "111@s.whatsapp.net", Name: "Alice"}},
+		active: "111@s.whatsapp.net",
+		focus:  focusMessages,
+		messages: []domain.Message{
+			{ID: "m1", Body: "[image] attachment", Timestamp: time.Unix(1700000000, 0)},
+		},
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p")})
+	got := next.(model)
+	if !got.previewing {
+		t.Fatal("expected p to open the attachment preview")
+	}
+	view := stripANSI(got.View())
+	if !strings.Contains(view, "preview") {
+		t.Fatalf("expected preview in the chat window:\n%s", view)
+	}
+	if !strings.Contains(view, "Alice") {
+		t.Fatalf("both windows should stay visible during preview:\n%s", view)
+	}
+}
+
+func TestSelectingChatOpensWindow(t *testing.T) {
+	m := model{
+		chats: []domain.Chat{
+			{JID: "111@s.whatsapp.net", Name: "Alice"},
+			{JID: "222@g.us", Name: "Family Group"},
+		},
+		selected: 1,
+	}
+	next, cmd := m.openSelected()
+	opened := next.(model)
+	if opened.active != "222@g.us" {
+		t.Fatalf("expected selected group chat to open, got %q", opened.active)
+	}
+	if cmd != nil {
+		t.Fatal("expected no load command when app is unset")
+	}
+}
+
+func stripANSI(s string) string {
+	var b strings.Builder
+	inEscape := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == 0x1b {
+			inEscape = true
+			continue
+		}
+		if inEscape {
+			if (s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= 'a' && s[i] <= 'z') {
+				inEscape = false
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}

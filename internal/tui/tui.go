@@ -8,57 +8,92 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/zhravan/wazzup_tui/internal/app"
 	"github.com/zhravan/wazzup_tui/internal/domain"
 )
 
+type paneFocus int
+
+const (
+	focusChats paneFocus = iota
+	focusMessages
+	focusComposer
+)
+
 type model struct {
-	ctx context.Context
-	app *app.Application
-	chats []domain.Chat
-	messages []domain.Message
-	results []domain.Message
-	selected int
-	active string
-	input string
-	query string
-	searching bool
-	showArchived bool
-	showStarred bool
-	chatFocus bool
-	messageScroll int
-	showHelp bool
-	width, height int
-	status string
-	err error
+	ctx            context.Context
+	app            *app.Application
+	chats          []domain.Chat
+	contacts       []domain.Chat
+	messages       []domain.Message
+	results        []domain.Message
+	selected       int
+	active         string
+	input          string
+	filter         string
+	query          string
+	filtering      bool
+	searching      bool
+	composingNew   bool
+	showArchived   bool
+	showStarred    bool
+	messageScroll  int
+	focusMessageID string
+	showHelp       bool
+	previewing     bool
+	preview        domain.Attachment
+	reacting       bool
+	reactIndex     int
+	focus          paneFocus
+	width, height  int
+	status         string
+	err            error
 }
 
 type chatsMsg []domain.Chat
-type messagesMsg []domain.Message
+type contactsMsg []domain.Chat
+type messagesMsg struct {
+	jid      string
+	messages []domain.Message
+}
 type searchMsg []domain.Message
 type incomingMsg domain.Event
 type errMsg error
 type statusMsg string
 
 var (
-	accent = lipgloss.Color("#25D366")
-	muted = lipgloss.Color("#82909C")
-	soft = lipgloss.Color("#18232B")
-	panel = lipgloss.Color("#101820")
-	white = lipgloss.Color("#E8EEF2")
-	subtle = lipgloss.Color("#A8B4BD")
+	accent   = lipgloss.Color("#25D366")
+	muted    = lipgloss.Color("#8696A0")
+	line     = lipgloss.Color("#2A3942")
+	ink      = lipgloss.Color("#E9EDEF")
+	dim      = lipgloss.Color("#AEBAC1")
+	selectBg = lipgloss.Color("#2A3942")
+	danger   = lipgloss.Color("#F15C6D")
 )
 
 func Run(ctx context.Context, a *app.Application, archived bool) error {
-	if err := a.Start(ctx); err != nil { return fmt.Errorf("WhatsApp connection: %w", err) }
-	m := model{ctx: ctx, app: a, status: "Connected", showArchived: archived, chatFocus: true, width: 100, height: 30}
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	if err := a.Start(ctx); err != nil {
+		return fmt.Errorf("WhatsApp connection: %w", err)
+	}
+	m := model{
+		ctx:          ctx,
+		app:          a,
+		status:       "Connected",
+		showArchived: archived,
+		width:        100,
+		height:       30,
+	}
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	go func() {
 		for {
 			select {
-			case <-ctx.Done(): return
+			case <-ctx.Done():
+				return
 			case evt, ok := <-a.WA.Events():
-				if !ok { return }
+				if !ok {
+					return
+				}
 				p.Send(incomingMsg(evt))
 			}
 		}
@@ -68,14 +103,48 @@ func Run(ctx context.Context, a *app.Application, archived bool) error {
 }
 
 func (m model) Init() tea.Cmd { return loadChats(m.app, m.showArchived) }
+
 func loadChats(a *app.Application, archived bool) tea.Cmd {
-	return func() tea.Msg { v,e:=a.Chats(archived); if e!=nil{return errMsg(e)}; return chatsMsg(v) }
+	return func() tea.Msg {
+		v, e := a.Chats(archived)
+		if e != nil {
+			return errMsg(e)
+		}
+		return chatsMsg(v)
+	}
 }
+
 func loadMessages(a *app.Application, jid string) tea.Cmd {
-	return func() tea.Msg { v,e:=a.Messages(jid); if e!=nil{return errMsg(e)}; return messagesMsg(v) }
+	return func() tea.Msg {
+		v, e := a.Messages(jid)
+		if e != nil {
+			return errMsg(e)
+		}
+		return messagesMsg{jid: jid, messages: v}
+	}
 }
+
 func searchMessages(a *app.Application, q string) tea.Cmd {
-	return func() tea.Msg { v,e:=a.Search(q); if e!=nil{return errMsg(e)}; return searchMsg(v) }
+	return func() tea.Msg {
+		v, e := a.Search(q)
+		if e != nil {
+			return errMsg(e)
+		}
+		return searchMsg(v)
+	}
+}
+
+func loadContacts(ctx context.Context, a *app.Application) tea.Cmd {
+	return func() tea.Msg {
+		if a == nil {
+			return contactsMsg(nil)
+		}
+		v, e := a.Contacts(ctx)
+		if e != nil {
+			return errMsg(e)
+		}
+		return contactsMsg(v)
+	}
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -83,347 +152,1600 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 	case tea.KeyMsg:
-		key := v.String()
-		if m.showHelp {
-			if key == "esc" || key == "?" || key == "q" { m.showHelp=false }
-			return m,nil
-		}
-		if m.searching {
-			switch key {
-			case "esc": m.searching=false; m.query=""; m.results=nil
-			case "enter":
-				m.searching=false
-				if strings.TrimSpace(m.query)!="" { return m,searchMessages(m.app,m.query) }
-			case "backspace": if len(m.query)>0 { _,n:=utf8.DecodeLastRuneInString(m.query); m.query=m.query[:len(m.query)-n] }
-			default: if v.Type==tea.KeyRunes { m.query+=string(v.Runes) }
-			}
-			return m,nil
-		}
-		if m.active!="" && !m.chatFocus {
-			switch key {
-			case "ctrl+c": return m,tea.Quit
-			case "tab","shift+tab","esc": m.chatFocus=true; return m,nil
-			case "?": m.showHelp=true; return m,nil
-			case "pgup","ctrl+up": m.messageScroll=min(max(0,len(m.messages)-1),m.messageScroll+8); return m,nil
-			case "pgdown","ctrl+down": m.messageScroll=max(0,m.messageScroll-8); return m,nil
-			case "ctrl+u": m.input=""; return m,nil
-			case "backspace":
-				if len(m.input)>0 { _,n:=utf8.DecodeLastRuneInString(m.input);m.input=m.input[:len(m.input)-n] }
-			case "enter":
-				if strings.TrimSpace(m.input)!="" {
-					body,jid:=strings.TrimSpace(m.input),m.active;m.input=""
-					return m,func() tea.Msg {
-						var e error
-						switch {
-						case strings.HasPrefix(body,"/file "):
-							e=m.app.SendFile(m.ctx,jid,strings.Trim(strings.TrimSpace(strings.TrimPrefix(body,"/file ")), "\""),"")
-						case strings.HasPrefix(body,"/react "):
-							msgs,loadErr:=m.app.Messages(jid);if loadErr!=nil{return errMsg(loadErr)}
-							if len(msgs)==0{return errMsg(fmt.Errorf("no message to react to"))}
-							e=m.app.React(m.ctx,jid,msgs[len(msgs)-1],strings.TrimSpace(strings.TrimPrefix(body,"/react ")))
-						case body=="/download":
-							msgs,loadErr:=m.app.Messages(jid);if loadErr!=nil{return errMsg(loadErr)}
-							var path string;var lastErr error
-							for i:=len(msgs)-1;i>=0;i-- { if len(msgs[i].Raw)>0 { path,lastErr=m.app.Download(m.ctx,msgs[i]);if lastErr==nil{break} } }
-							if path=="" { e=fmt.Errorf("no downloadable attachment found: %v",lastErr) }
-							if e==nil{return statusMsg("Downloaded to "+path)}
-						default: e=m.app.Send(m.ctx,jid,body)
-						}
-						if e!=nil{return errMsg(e)}
-						v,e:=m.app.Messages(jid);if e!=nil{return errMsg(e)};return messagesMsg(v)
-					}
-				}
-			default:
-				if v.Type==tea.KeyRunes { m.input+=string(v.Runes) }
-			}
-			return m,nil
-		}
-		switch key {
-		case "ctrl+c","q": return m,tea.Quit
-		case "?": m.showHelp=true
-		case "tab","shift+tab": if m.active!="" { m.chatFocus=!m.chatFocus }
-		case "/": m.searching=true;m.query="";m.results=nil
-		case "j","down":
-			if len(m.results)>0 { if m.selected<len(m.results)-1 {m.selected++} } else if m.selected<len(m.chats)-1 {m.selected++}
-		case "k","up":
-			if len(m.results)>0 { if m.selected>0 {m.selected--} } else if m.selected>0 {m.selected--}
-		case "esc":
-			if len(m.results)>0 {m.results=nil;m.selected=0;m.status="Connected"}
-		case "g": m.selected=0
-		case "G": if len(m.chats)>0 {m.selected=len(m.chats)-1}
-		case "enter":
-			
-			if len(m.results)>0 {
-				idx:=clamp(m.selected,len(m.results))
-				jid:=m.results[idx].ChatJID;m.active=jid;m.chatFocus=false;m.messageScroll=0;m.results=nil
-				return m,loadMessages(m.app,jid)
-			}
-			if len(m.chats)>0 {
-				jid:=m.chats[m.selected].JID;m.active=jid;m.chatFocus=false;m.messageScroll=0
-				return m,tea.Batch(loadMessages(m.app,jid),func()tea.Msg{if e:=m.app.MarkRead(m.ctx,jid);e!=nil{return errMsg(e)};return loadChats(m.app,m.showArchived)})
-			}
-		case "a":
-			if len(m.chats)>0 {jid:=m.chats[m.selected].JID;if e:=m.app.Archive(jid,true);e!=nil{m.err=e};return m,loadChats(m.app,m.showArchived)}
-		case "p":
-			if len(m.chats)>0 {c:=m.chats[m.selected];if e:=m.app.Pin(c.JID,!c.Pinned);e!=nil{m.err=e};return m,loadChats(m.app,m.showArchived)}
-		case "v": m.showArchived=!m.showArchived;m.showStarred=false;m.selected=0;return m,loadChats(m.app,m.showArchived)
-		case "s": m.showStarred=!m.showStarred;m.showArchived=false;m.selected=0;return m,loadChats(m.app,false)
+		return m.handleKey(v)
+	case tea.MouseMsg:
+		return m.handleMouse(v)
+	case contactsMsg:
+		m.contacts = []domain.Chat(v)
+		m.selected = 0
+		if len(m.visibleContacts()) == 0 {
+			m.status = "No contacts match"
+		} else {
+			m.status = "Choose a contact to start a chat"
 		}
 	case chatsMsg:
-		m.chats=[]domain.Chat(v)
-		if m.showStarred { filtered:=make([]domain.Chat,0,len(m.chats)); for _,chat:=range m.chats { if chat.Pinned { filtered=append(filtered,chat) } }; m.chats=filtered }
-		if m.selected>=len(m.chats) {m.selected=max(0,len(m.chats)-1)}
-	case messagesMsg: m.messages=[]domain.Message(v); m.messageScroll=0
-	case searchMsg:
-		m.results=[]domain.Message(v);m.selected=0
-		if len(m.results)==0 {m.status="No matching messages"} else {m.status=fmt.Sprintf("%d search results",len(m.results))}
-	case incomingMsg:
-		e:=domain.Event(v)
-		if e.Chat!=nil {if err:=m.app.SaveChat(*e.Chat);err!=nil{m.err=err};return m,loadChats(m.app,m.showArchived)}
-		if e.Message!=nil {
-			if err:=m.app.SaveIncoming(*e.Message);err!=nil{m.err=err}
-			if m.active==e.Message.ChatJID {return m,loadMessages(m.app,m.active)}
-			return m,loadChats(m.app,m.showArchived)
+		if m.composingNew {
+			return m, nil
 		}
-		if len(e.ReceiptIDs)>0 {for _,id:=range e.ReceiptIDs{if err:=m.app.SaveReceipt(e.ReceiptChat,id,e.ReceiptStatus);err!=nil{m.err=err}}}
-	case statusMsg: m.status=string(v);m.err=nil
-	case errMsg: m.err=error(v);m.status="Action failed"
+		m.chats = []domain.Chat(v)
+		if m.showStarred {
+			filtered := make([]domain.Chat, 0, len(m.chats))
+			for _, chat := range m.chats {
+				if chat.Pinned {
+					filtered = append(filtered, chat)
+				}
+			}
+			m.chats = filtered
+		}
+		keep := m.active
+		if keep == "" {
+			keep = m.selectedJID()
+		}
+		m = m.selectJID(keep)
+		if m.selected >= m.listLen() {
+			m.selected = max(0, m.listLen()-1)
+		}
+		if len(m.results) == 0 {
+			return m.openSelected()
+		}
+	case messagesMsg:
+		if v.jid == m.active {
+			m.messages = v.messages
+			m.messageScroll = 0
+			if m.focusMessageID != "" {
+				m = m.scrollToMessage(m.focusMessageID)
+			}
+		}
+	case searchMsg:
+		m.results = []domain.Message(v)
+		m.selected = 0
+		if len(m.results) == 0 {
+			m.status = "No matching messages"
+			return m, nil
+		}
+		m.status = fmt.Sprintf("%d search results", len(m.results))
+		return m.openSelected()
+	case incomingMsg:
+		e := domain.Event(v)
+		if e.Chat != nil {
+			if err := m.app.SaveChat(*e.Chat); err != nil {
+				m.err = err
+			}
+			return m, loadChats(m.app, m.showArchived)
+		}
+		if e.Message != nil {
+			if err := m.app.SaveIncoming(*e.Message); err != nil {
+				m.err = err
+			}
+			if m.active == e.Message.ChatJID {
+				return m, tea.Batch(loadMessages(m.app, m.active), m.markReadCmd(m.active))
+			}
+			return m, loadChats(m.app, m.showArchived)
+		}
+		if len(e.ReceiptIDs) > 0 {
+			for _, id := range e.ReceiptIDs {
+				if err := m.app.SaveReceipt(e.ReceiptChat, id, e.ReceiptStatus); err != nil {
+					m.err = err
+				}
+			}
+		}
+	case statusMsg:
+		m.status = string(v)
+		m.err = nil
+	case errMsg:
+		m.err = error(v)
+		m.status = "Something went wrong"
 	}
-	return m,nil
+	return m, nil
 }
 
-func clamp(i,n int) int {if n<=0{return 0};if i<0{return 0};if i>=n{return n-1};return i}
-func cut(s string,n int) string {
-	if n<=0{return ""}
-	r:=[]rune(s);if len(r)<=n{return s};if n==1{return "…"};return string(r[:n-1])+"…"
+func (m model) handleKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := v.String()
+	if key == "ctrl+c" {
+		return m, tea.Quit
+	}
+	if m.showHelp {
+		m.showHelp = false
+		return m, nil
+	}
+	if key == "f1" {
+		m.showHelp = true
+		return m, nil
+	}
+	if m.previewing {
+		if key == "esc" || key == "p" || key == "enter" {
+			m.previewing = false
+			return m, nil
+		}
+		if key == "d" || key == "o" {
+			m.previewing = false
+			return m.attachmentAction(key)
+		}
+		return m, nil
+	}
+	if m.reacting {
+		return m.handleReactKey(v)
+	}
+	if m.searching {
+		return m.handleSearchKey(v)
+	}
+	if m.composingNew {
+		return m.handleNewChatKey(v)
+	}
+	if m.filtering {
+		return m.handleFilterKey(v)
+	}
+
+	switch key {
+	case "tab":
+		m.focus = (m.focus + 1) % 3
+		return m, nil
+	case "shift+tab":
+		m.focus = (m.focus + 2) % 3
+		return m, nil
+	case "left":
+		m.focus = focusChats
+		return m, nil
+	case "right":
+		if m.active != "" {
+			m.focus = focusMessages
+		}
+		return m, nil
+	case "up":
+		if m.focus == focusMessages || m.focus == focusComposer {
+			m.focus = focusMessages
+			return m.scrollMessages(1), nil
+		}
+		return m.moveSelection(-1)
+	case "down":
+		if m.focus == focusMessages {
+			return m.scrollMessages(-1), nil
+		}
+		if m.focus == focusComposer {
+			m.focus = focusMessages
+			return m, nil
+		}
+		return m.moveSelection(1)
+	case "pgup":
+		m.focus = focusMessages
+		return m.scrollMessages(m.messagePage()), nil
+	case "pgdown":
+		m.focus = focusMessages
+		return m.scrollMessages(-m.messagePage()), nil
+	case "home":
+		if m.focus == focusMessages {
+			m.messageScroll = m.maxMessageScroll()
+			return m, nil
+		}
+		m.selected = 0
+		if m.composingNew {
+			return m, nil
+		}
+		return m.openSelected()
+	case "end":
+		if m.focus == focusMessages {
+			m.messageScroll = 0
+			return m, nil
+		}
+		if m.listLen() > 0 {
+			m.selected = m.listLen() - 1
+			if m.composingNew {
+				return m, nil
+			}
+			return m.openSelected()
+		}
+		return m, nil
+	case "/":
+		if m.focus != focusComposer {
+			m.filtering = true
+			m.filter = ""
+			m.results = nil
+			m.selected = 0
+			m.focus = focusChats
+			return m.openSelected()
+		}
+		m.focus = focusComposer
+		m.input += "/"
+		return m, nil
+	case "?":
+		if m.focus != focusComposer {
+			m.showHelp = true
+			return m, nil
+		}
+		m.focus = focusComposer
+		m.input += "?"
+		return m, nil
+	case "ctrl+n":
+		return m.startNewChat()
+	case "ctrl+f":
+		m.filtering = true
+		m.filter = ""
+		m.results = nil
+		m.selected = 0
+		m.focus = focusChats
+		return m.openSelected()
+	case "f4":
+		m.searching = true
+		m.query = ""
+		m.results = nil
+		return m, nil
+	case "ctrl+p":
+		return m.togglePin()
+	case "ctrl+a":
+		return m.archiveSelected()
+	case "f2":
+		m.showArchived = !m.showArchived
+		m.showStarred = false
+		m.selected = 0
+		m.results = nil
+		m.filter = ""
+		return m, loadChats(m.app, m.showArchived)
+	case "f3":
+		m.showStarred = !m.showStarred
+		m.showArchived = false
+		m.selected = 0
+		m.results = nil
+		m.filter = ""
+		return m, loadChats(m.app, false)
+	case "r":
+		if m.focus == focusMessages {
+			return m.startReact()
+		}
+		if text := typedText(v); text != "" && m.active != "" {
+			m.focus = focusComposer
+			m.input += text
+		}
+		return m, nil
+	case "p", "d", "o":
+		if m.focus == focusMessages {
+			return m.attachmentAction(key)
+		}
+		if text := typedText(v); text != "" && m.active != "" {
+			m.focus = focusComposer
+			m.input += text
+		}
+		return m, nil
+	case "esc":
+		if m.previewing {
+			m.previewing = false
+			return m, nil
+		}
+		if len(m.results) > 0 {
+			m.results = nil
+			m.focusMessageID = ""
+			m.selected = 0
+			m.status = "Connected"
+			m.focus = focusChats
+			return m.openSelected()
+		}
+		if m.input != "" {
+			m.input = ""
+			return m, nil
+		}
+		m.focus = focusChats
+		return m, nil
+	case "backspace":
+		m.focus = focusComposer
+		if len(m.input) > 0 {
+			_, n := utf8.DecodeLastRuneInString(m.input)
+			m.input = m.input[:len(m.input)-n]
+		}
+		return m, nil
+	case "enter":
+		if m.focus == focusChats && m.active != "" {
+			m.focus = focusComposer
+			return m, nil
+		}
+		if m.active != "" && strings.TrimSpace(m.input) != "" {
+			body, jid := strings.TrimSpace(m.input), m.active
+			if body == "/react" {
+				m.input = ""
+				return m.startReact()
+			}
+			m.input = ""
+			m.focus = focusComposer
+			m.messageScroll = 0
+			return m, m.sendCmd(jid, body)
+		}
+		m.focus = focusComposer
+		return m, nil
+	default:
+		if text := typedText(v); text != "" && m.active != "" {
+			m.focus = focusComposer
+			m.input += text
+			if strings.TrimSpace(m.input) == "/react" && strings.HasSuffix(m.input, " ") {
+				m.input = ""
+				return m.startReact()
+			}
+		}
+		return m, nil
+	}
 }
-func style() lipgloss.Style {return lipgloss.NewStyle()}
+
+func typedText(v tea.KeyMsg) string {
+	if v.Type == tea.KeySpace || v.String() == " " || v.String() == "space" {
+		return " "
+	}
+	if v.Type == tea.KeyRunes {
+		return string(v.Runes)
+	}
+	if len(v.Runes) > 0 {
+		return string(v.Runes)
+	}
+	return ""
+}
+
+func (m model) startNewChat() (tea.Model, tea.Cmd) {
+	m.composingNew = true
+	m.filtering = false
+	m.searching = false
+	m.previewing = false
+	m.filter = ""
+	m.results = nil
+	m.selected = 0
+	m.focus = focusChats
+	m.status = "Loading contacts"
+	return m, loadContacts(m.ctx, m.app)
+}
+
+func (m model) handleNewChatKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch v.String() {
+	case "esc":
+		m.composingNew = false
+		m.filter = ""
+		m.selected = 0
+		m.status = "Connected"
+		if m.app != nil {
+			return m, loadChats(m.app, m.showArchived)
+		}
+		return m.openSelected()
+	case "enter":
+		return m.openSelected()
+	case "up":
+		return m.moveSelection(-1)
+	case "down":
+		return m.moveSelection(1)
+	case "backspace":
+		if len(m.filter) > 0 {
+			_, n := utf8.DecodeLastRuneInString(m.filter)
+			m.filter = m.filter[:len(m.filter)-n]
+			m.selected = 0
+		}
+	default:
+		if text := typedText(v); text != "" {
+			m.filter += text
+			m.selected = 0
+		}
+	}
+	return m, nil
+}
+
+func (m model) handleFilterKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch v.String() {
+	case "esc":
+		m.filtering = false
+		m.filter = ""
+		m.selected = 0
+		return m.openSelected()
+	case "enter":
+		m.filtering = false
+		return m, nil
+	case "up":
+		return m.moveSelection(-1)
+	case "down":
+		return m.moveSelection(1)
+	case "backspace":
+		if len(m.filter) > 0 {
+			_, n := utf8.DecodeLastRuneInString(m.filter)
+			m.filter = m.filter[:len(m.filter)-n]
+			m.selected = 0
+			return m.openSelected()
+		}
+	default:
+		if text := typedText(v); text != "" {
+			m.filter += text
+			m.selected = 0
+			return m.openSelected()
+		}
+	}
+	return m, nil
+}
+
+func reactionChoices() []string {
+	return []string{"👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "👏", "✅", "🎉"}
+}
+
+func (m model) startReact() (tea.Model, tea.Cmd) {
+	if m.active == "" {
+		return m, nil
+	}
+	m.reacting = true
+	m.reactIndex = 0
+	m.previewing = false
+	m.focus = focusMessages
+	m.status = "Pick a reaction"
+	return m, nil
+}
+
+func (m model) handleReactKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
+	choices := reactionChoices()
+	switch v.String() {
+	case "esc":
+		m.reacting = false
+		m.status = "Connected"
+		return m, nil
+	case "left", "up":
+		m.reactIndex = (m.reactIndex + len(choices) - 1) % len(choices)
+		return m, nil
+	case "right", "down", "tab":
+		m.reactIndex = (m.reactIndex + 1) % len(choices)
+		return m, nil
+	case "enter":
+		return m.sendReaction(choices[clamp(m.reactIndex, len(choices))])
+	default:
+		if text := typedText(v); text != "" {
+			for _, emoji := range choices {
+				if text == emoji {
+					return m.sendReaction(emoji)
+				}
+			}
+			if len(text) == 1 && text[0] >= '1' && text[0] <= '9' {
+				idx := int(text[0] - '1')
+				if idx < len(choices) {
+					return m.sendReaction(choices[idx])
+				}
+			}
+			if text == "0" && len(choices) >= 10 {
+				return m.sendReaction(choices[9])
+			}
+		}
+	}
+	return m, nil
+}
+
+func (m model) sendReaction(emoji string) (tea.Model, tea.Cmd) {
+	m.reacting = false
+	jid := m.active
+	if jid == "" {
+		return m, nil
+	}
+	if m.app == nil {
+		m.status = "Reacted " + emoji
+		return m, nil
+	}
+	return m, func() tea.Msg {
+		msgs, err := m.app.Messages(jid)
+		if err != nil {
+			return errMsg(err)
+		}
+		if len(msgs) == 0 {
+			return errMsg(fmt.Errorf("no message to react to"))
+		}
+		target := msgs[len(msgs)-1]
+		if m.focusMessageID != "" {
+			for _, msg := range msgs {
+				if msg.ID == m.focusMessageID {
+					target = msg
+					break
+				}
+			}
+		}
+		if err := m.app.React(m.ctx, jid, target, emoji); err != nil {
+			return errMsg(err)
+		}
+		return statusMsg("Reacted " + emoji)
+	}
+}
+
+func (m model) handleSearchKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch v.String() {
+	case "esc":
+		m.searching = false
+		m.query = ""
+		m.results = nil
+	case "enter":
+		m.searching = false
+		if strings.TrimSpace(m.query) != "" {
+			return m, searchMessages(m.app, m.query)
+		}
+	case "backspace":
+		if len(m.query) > 0 {
+			_, n := utf8.DecodeLastRuneInString(m.query)
+			m.query = m.query[:len(m.query)-n]
+		}
+	default:
+		if text := typedText(v); text != "" {
+			m.query += text
+		}
+	}
+	return m, nil
+}
+
+func (m model) handleMouse(v tea.MouseMsg) (tea.Model, tea.Cmd) {
+	leftW := m.leftWidth()
+	switch v.Button {
+	case tea.MouseButtonWheelUp:
+		if v.X < leftW {
+			m.focus = focusChats
+			return m.moveSelection(-1)
+		}
+		m.focus = focusMessages
+		return m.scrollMessages(3), nil
+	case tea.MouseButtonWheelDown:
+		if v.X < leftW {
+			m.focus = focusChats
+			return m.moveSelection(1)
+		}
+		m.focus = focusMessages
+		return m.scrollMessages(-3), nil
+	}
+	if v.Action != tea.MouseActionPress || v.Button != tea.MouseButtonLeft {
+		return m, nil
+	}
+	if m.reacting && v.X >= leftW {
+		choices := reactionChoices()
+		idx := (v.X - leftW - 1) / 4
+		if idx >= 0 && idx < len(choices) {
+			return m.sendReaction(choices[idx])
+		}
+		return m, nil
+	}
+	if v.X >= leftW {
+		composerTop := 2 + m.bodyHeight() - 1
+		if v.Y >= composerTop {
+			m.focus = focusComposer
+		} else {
+			m.focus = focusMessages
+		}
+		return m, nil
+	}
+	m.focus = focusChats
+	idx := m.chatIndexAt(v.Y)
+	if idx < 0 || idx >= m.listLen() {
+		return m, nil
+	}
+	m.selected = idx
+	m.filtering = false
+	return m.openSelected()
+}
+
+func (m model) scrollMessages(delta int) model {
+	m.messageScroll += delta
+	if m.messageScroll < 0 {
+		m.messageScroll = 0
+	}
+	if maxScroll := m.maxMessageScroll(); m.messageScroll > maxScroll {
+		m.messageScroll = maxScroll
+	}
+	return m
+}
+
+func (m model) messagePage() int {
+	return max(4, m.bodyHeight()-4)
+}
+
+func (m model) scrollToMessage(id string) model {
+	target := -1
+	for i, msg := range m.messages {
+		if msg.ID == id {
+			target = i
+			break
+		}
+	}
+	if target < 0 {
+		return m
+	}
+	w, _ := m.termSize()
+	width := max(8, w-m.leftWidth()-2)
+	prefix := m
+	prefix.messages = m.messages[:target+1]
+	through := len(prefix.messageLines(width))
+	total := len(m.messageLines(width))
+	m.messageScroll = max(0, total-through)
+	if maxScroll := m.maxMessageScroll(); m.messageScroll > maxScroll {
+		m.messageScroll = maxScroll
+	}
+	return m
+}
+
+func (m model) maxMessageScroll() int {
+	w, _ := m.termSize()
+	rightW := max(8, w-m.leftWidth()-1)
+	lines := len(m.messageLines(max(8, rightW-1)))
+	visible := max(1, m.bodyHeight()-3)
+	return max(0, lines-visible)
+}
+
+func (m model) moveSelection(delta int) (tea.Model, tea.Cmd) {
+	next := m.selected + delta
+	if next < 0 || next >= m.listLen() {
+		return m, nil
+	}
+	m.selected = next
+	if m.composingNew {
+		return m, nil
+	}
+	return m.openSelected()
+}
+
+func (m model) togglePin() (tea.Model, tea.Cmd) {
+	c, ok := m.selectedChat()
+	if !ok || m.app == nil {
+		return m, nil
+	}
+	if e := m.app.Pin(c.JID, !c.Pinned); e != nil {
+		m.err = e
+		return m, nil
+	}
+	if c.Pinned {
+		m.status = "Chat unpinned"
+	} else {
+		m.status = "Chat pinned"
+	}
+	return m, loadChats(m.app, m.showArchived)
+}
+
+func (m model) archiveSelected() (tea.Model, tea.Cmd) {
+	c, ok := m.selectedChat()
+	if !ok || m.app == nil {
+		return m, nil
+	}
+	if e := m.app.Archive(c.JID, true); e != nil {
+		m.err = e
+		return m, nil
+	}
+	m.status = "Chat archived"
+	return m, loadChats(m.app, m.showArchived)
+}
+
+func (m model) sendCmd(jid, body string) tea.Cmd {
+	return func() tea.Msg {
+		var e error
+		switch {
+		case strings.HasPrefix(body, "/file "):
+			e = m.app.SendFile(m.ctx, jid, strings.Trim(strings.TrimSpace(strings.TrimPrefix(body, "/file ")), "\""), "")
+		case strings.HasPrefix(body, "/react "):
+			msgs, loadErr := m.app.Messages(jid)
+			if loadErr != nil {
+				return errMsg(loadErr)
+			}
+			if len(msgs) == 0 {
+				return errMsg(fmt.Errorf("no message to react to"))
+			}
+			e = m.app.React(m.ctx, jid, msgs[len(msgs)-1], strings.TrimSpace(strings.TrimPrefix(body, "/react ")))
+		case body == "/download" || body == "/open":
+			msgs, loadErr := m.app.Messages(jid)
+			if loadErr != nil {
+				return errMsg(loadErr)
+			}
+			msg, ok := latestAttachmentMessage(m.app, msgs)
+			if !ok {
+				return errMsg(fmt.Errorf("no downloadable attachment found"))
+			}
+			var path string
+			if body == "/open" {
+				path, e = m.app.OpenAttachment(m.ctx, msg)
+				if e == nil {
+					return statusMsg("Opened " + path)
+				}
+			} else {
+				path, e = m.app.Download(m.ctx, msg)
+				if e == nil {
+					return statusMsg("Downloaded to " + path)
+				}
+			}
+		default:
+			e = m.app.Send(m.ctx, jid, body)
+		}
+		if e != nil {
+			return errMsg(e)
+		}
+		v, e := m.app.Messages(jid)
+		if e != nil {
+			return errMsg(e)
+		}
+		return messagesMsg{jid: jid, messages: v}
+	}
+}
+
+func (m model) visibleChats() []domain.Chat {
+	if m.composingNew {
+		return m.visibleContacts()
+	}
+	if m.filter == "" {
+		return m.chats
+	}
+	q := strings.ToLower(m.filter)
+	out := make([]domain.Chat, 0, len(m.chats))
+	for _, c := range m.chats {
+		if strings.Contains(strings.ToLower(chatLabel(c)), q) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (m model) visibleContacts() []domain.Chat {
+	out := make([]domain.Chat, 0, len(m.contacts)+1)
+	q := strings.ToLower(strings.TrimSpace(m.filter))
+	for _, c := range m.contacts {
+		if q == "" || strings.Contains(strings.ToLower(chatLabel(c)), q) || strings.Contains(strings.ToLower(c.JID), q) {
+			out = append(out, c)
+		}
+	}
+	if phone := phoneFromQuery(m.filter); phone != "" {
+		jid := phone + "@s.whatsapp.net"
+		found := false
+		for _, c := range out {
+			if c.JID == jid {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append([]domain.Chat{{JID: jid, Name: "+" + phone}}, out...)
+		}
+	}
+	return out
+}
+
+func phoneFromQuery(q string) string {
+	var b strings.Builder
+	for _, r := range q {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	phone := b.String()
+	if len(phone) < 8 {
+		return ""
+	}
+	return phone
+}
+
+func (m model) listLen() int {
+	if m.composingNew {
+		return len(m.visibleContacts())
+	}
+	if len(m.results) > 0 {
+		return len(m.results)
+	}
+	return len(m.visibleChats())
+}
+
+func (m model) listChrome() int {
+	if m.composingNew || m.filtering || m.filter != "" {
+		return 1
+	}
+	return 0
+}
+
+func (m model) visibleStart() int {
+	visible := max(1, m.bodyHeight()-m.listChrome())
+	if m.selected >= visible {
+		return m.selected - visible + 1
+	}
+	return 0
+}
+
+func (m model) chatIndexAt(y int) int {
+	// Header and rule occupy Y=0 and Y=1. The first chat row follows any
+	// one-line find or new-chat prompt.
+	return m.visibleStart() + (y - (2 + m.listChrome()))
+}
+
+func (m model) selectJID(jid string) model {
+	if jid == "" {
+		return m
+	}
+	if len(m.results) > 0 {
+		for i, result := range m.results {
+			if result.ChatJID == jid {
+				m.selected = i
+				return m
+			}
+		}
+		return m
+	}
+	for i, chat := range m.visibleChats() {
+		if chat.JID == jid {
+			m.selected = i
+			return m
+		}
+	}
+	return m
+}
+
+func (m model) selectedJID() string {
+	if m.composingNew {
+		contacts := m.visibleContacts()
+		if len(contacts) == 0 {
+			return ""
+		}
+		return contacts[clamp(m.selected, len(contacts))].JID
+	}
+	if len(m.results) > 0 {
+		return m.results[clamp(m.selected, len(m.results))].ChatJID
+	}
+	chats := m.visibleChats()
+	if len(chats) == 0 {
+		return ""
+	}
+	return chats[clamp(m.selected, len(chats))].JID
+}
+
+func (m model) selectedChat() (domain.Chat, bool) {
+	jid := m.selectedJID()
+	if jid == "" {
+		return domain.Chat{}, false
+	}
+	for _, c := range m.chats {
+		if c.JID == jid {
+			return c, true
+		}
+	}
+	for _, c := range m.contacts {
+		if c.JID == jid {
+			return c, true
+		}
+	}
+	return domain.Chat{JID: jid}, true
+}
+
+func (m model) openSelected() (tea.Model, tea.Cmd) {
+	if m.composingNew {
+		return m.openNewChat()
+	}
+	jid := m.selectedJID()
+	if jid == "" {
+		m.active = ""
+		m.messages = nil
+		return m, nil
+	}
+	if len(m.results) > 0 {
+		m.focusMessageID = m.results[clamp(m.selected, len(m.results))].ID
+	} else {
+		m.focusMessageID = ""
+	}
+	if m.active == jid {
+		if m.focusMessageID != "" && len(m.messages) > 0 {
+			return m.scrollToMessage(m.focusMessageID), nil
+		}
+		return m, nil
+	}
+	m.active = jid
+	m.messages = nil
+	m.messageScroll = 0
+	if m.focus == focusMessages {
+		m.focus = focusChats
+	}
+	if m.app == nil {
+		return m, nil
+	}
+	return m, tea.Batch(loadMessages(m.app, jid), m.markReadCmd(jid))
+}
+
+func (m model) openNewChat() (tea.Model, tea.Cmd) {
+	chat, ok := m.selectedChat()
+	if !ok {
+		return m, nil
+	}
+	m.composingNew = false
+	m.filter = ""
+	m.active = chat.JID
+	m.messages = nil
+	m.messageScroll = 0
+	m.focus = focusComposer
+	m.status = "New chat with " + chatLabel(chat)
+	if m.app == nil {
+		m.chats = append([]domain.Chat{chat}, m.chats...)
+		m.selected = 0
+		return m, nil
+	}
+	if err := m.app.StartChat(chat.JID, chat.Name); err != nil {
+		m.err = err
+		return m, nil
+	}
+	return m, tea.Batch(loadChats(m.app, m.showArchived), loadMessages(m.app, chat.JID))
+}
+
+func (m model) attachmentAction(key string) (tea.Model, tea.Cmd) {
+	msg, ok := latestAttachmentMessage(m.app, m.messages)
+	if !ok {
+		m.status = "No attachment in this chat"
+		return m, nil
+	}
+	if key == "p" {
+		att, err := domain.Attachment{}, error(nil)
+		if m.app != nil {
+			att, err = m.app.Attachment(msg)
+		}
+		if err != nil {
+			att = domain.Attachment{Kind: "attachment", FileName: msg.Body, Caption: msg.Body}
+		}
+		m.preview = att
+		m.previewing = true
+		m.focus = focusMessages
+		return m, nil
+	}
+	if m.app == nil {
+		return m, nil
+	}
+	target := msg
+	return m, func() tea.Msg {
+		if key == "o" {
+			path, err := m.app.OpenAttachment(m.ctx, target)
+			if err != nil {
+				return errMsg(err)
+			}
+			return statusMsg("Opened " + path)
+		}
+		path, err := m.app.Download(m.ctx, target)
+		if err != nil {
+			return errMsg(err)
+		}
+		return statusMsg("Downloaded to " + path)
+	}
+}
+
+func latestAttachmentMessage(a *app.Application, msgs []domain.Message) (domain.Message, bool) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if a != nil {
+			if _, err := a.Attachment(msgs[i]); err == nil {
+				return msgs[i], true
+			}
+		}
+		body := strings.ToLower(msgs[i].Body)
+		if strings.Contains(body, "attachment") || strings.HasPrefix(body, "[image]") || strings.HasPrefix(body, "[video]") || strings.HasPrefix(body, "[audio]") || strings.HasPrefix(body, "[voice]") || strings.HasPrefix(body, "[document]") || strings.HasPrefix(body, "[sticker]") || strings.HasPrefix(body, "[file]") {
+			return msgs[i], true
+		}
+	}
+	return domain.Message{}, false
+}
+
+func (m model) markReadCmd(jid string) tea.Cmd {
+	return func() tea.Msg {
+		if e := m.app.MarkRead(m.ctx, jid); e != nil {
+			return errMsg(e)
+		}
+		return loadChats(m.app, m.showArchived)()
+	}
+}
+
+func clamp(i, n int) int {
+	if n <= 0 {
+		return 0
+	}
+	if i < 0 {
+		return 0
+	}
+	if i >= n {
+		return n - 1
+	}
+	return i
+}
+
+func cut(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if ansi.StringWidth(s) <= n {
+		return s
+	}
+	if n == 1 {
+		return "…"
+	}
+	return ansi.Truncate(s, n, "…")
+}
+
+func style() lipgloss.Style { return lipgloss.NewStyle() }
+
+func isGroupChat(jid string) bool {
+	return strings.HasSuffix(jid, "@g.us")
+}
+
+func chatLabel(c domain.Chat) string {
+	name := strings.TrimSpace(c.Name)
+	identifier := strings.Split(c.JID, "@")[0]
+	if isGroupChat(c.JID) {
+		if name != "" && !looksLikeID(name) {
+			return name
+		}
+		if len(identifier) > 6 {
+			identifier = identifier[len(identifier)-6:]
+		}
+		if identifier == "" {
+			return "group"
+		}
+		return "group " + identifier
+	}
+	if name != "" {
+		return name
+	}
+	if strings.HasSuffix(c.JID, "@s.whatsapp.net") && identifier != "" {
+		return "+" + identifier
+	}
+	if strings.HasSuffix(c.JID, "@lid") || identifier == "" {
+		return "unknown"
+	}
+	return "+" + identifier
+}
+
+func looksLikeID(s string) bool {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "+")
+	if len(s) < 8 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func (m model) lookupChat(jid string) domain.Chat {
+	for _, c := range m.chats {
+		if c.JID == jid {
+			return c
+		}
+	}
+	return domain.Chat{JID: jid}
+}
+
+func (m model) senderLabel(jid string) string {
+	if jid == "" || jid == "me" {
+		return "You"
+	}
+	if chat := m.lookupChat(jid); strings.TrimSpace(chat.Name) != "" {
+		return chatLabel(chat)
+	}
+	if m.app != nil {
+		if name := m.app.DisplayName(jid); name != "" {
+			return name
+		}
+	}
+	return chatLabel(m.lookupChat(jid))
+}
+
+func (m model) termSize() (int, int) {
+	w, h := m.width, m.height
+	if w <= 0 {
+		w = 100
+	}
+	if h <= 0 {
+		h = 30
+	}
+	return w, h
+}
+
+func (m model) leftWidth() int {
+	w, _ := m.termSize()
+	leftW := 28
+	if w < 90 {
+		leftW = 22
+	}
+	if w < 60 {
+		leftW = 18
+	}
+	if leftW > w/2 {
+		leftW = max(12, w/3)
+	}
+	return leftW
+}
+
+func (m model) bodyHeight() int {
+	_, h := m.termSize()
+	return max(4, h-3)
+}
+
+func fitPane(s string, width, height int) string {
+	return style().
+		Width(max(1, width)).
+		Height(max(1, height)).
+		MaxWidth(max(1, width)).
+		MaxHeight(max(1, height)).
+		Render(s)
+}
+
+func exactLine(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	s = ansi.Truncate(s, width, "")
+	if gap := width - ansi.StringWidth(s); gap > 0 {
+		s += strings.Repeat(" ", gap)
+	}
+	return s
+}
+
+func clipView(s string, width, height int) string {
+	raw := strings.Split(s, "\n")
+	lines := make([]string, 0, height)
+	for _, line := range raw {
+		if len(lines) == height {
+			break
+		}
+		lines = append(lines, exactLine(line, width))
+	}
+	blank := strings.Repeat(" ", max(0, width))
+	for len(lines) < height {
+		lines = append(lines, blank)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func splitLines(s string) []string {
+	if s == "" {
+		return []string{""}
+	}
+	return strings.Split(s, "\n")
+}
+
 func (m model) View() string {
-	if m.showHelp {return m.renderHelp()}
-	if m.searching {return m.renderSearch()}
-	if len(m.results)>0 && m.active=="" {return m.renderResults()}
 	return m.renderWorkspace()
 }
 
 func (m model) renderWorkspace() string {
-	w, h := max(40,m.width), max(10,m.height)
-	brand := style().Foreground(lipgloss.Color("#55F2A3")).Background(lipgloss.Color("#10251D")).Bold(true).Padding(0,2).Render("Wazzup")
-	meta := style().Foreground(muted).Render("WhatsApp TUI")
-	connection := style().Foreground(accent).Bold(true).Render("● Connected")
-	if m.err != nil { connection = style().Foreground(lipgloss.Color("#FF7777")).Render("● "+cut(m.err.Error(), 30)) }
-	header := style().Padding(0,1).Width(w-2).Render(lipgloss.JoinHorizontal(lipgloss.Center,brand,"  │  ",meta,style().Width(max(1,w-48)).Render(""),connection))
-
-	// Always keep exactly two panes. The chat list stays mounted while a
-	// conversation is open; each pane is clipped to the current terminal size.
-	chatW := max(18,min(38,w*32/100))
-	mainW := max(18,w-chatW-3)
-	panelH := max(6,h-5)
-	rail := m.renderChatRail(chatW,panelH)
-	main := m.renderWelcome(mainW,panelH)
-	if m.active!="" { main=m.renderConversation(mainW,panelH) }
-	body := lipgloss.JoinHorizontal(lipgloss.Top,rail," ",main)
-	return lipgloss.JoinVertical(lipgloss.Left,header,style().Foreground(soft).Render(strings.Repeat("─",w)),body,m.renderFooter())
+	w, h := m.termSize()
+	header := fitPane(m.renderHeader(w), w, 1)
+	footer := fitPane(m.renderFooter(w), w, 1)
+	bodyH := m.bodyHeight()
+	leftW := m.leftWidth()
+	rightW := max(8, w-leftW-1)
+	left := fitPane(m.renderChatNames(leftW, bodyH), leftW, bodyH)
+	right := fitPane(m.renderChatWindow(rightW, bodyH), rightW, bodyH)
+	divider := style().Foreground(line).Render(strings.TrimSuffix(strings.Repeat("│\n", bodyH), "\n"))
+	body := lipgloss.JoinHorizontal(lipgloss.Top, left, divider, right)
+	rule := style().Foreground(line).Render(strings.Repeat("─", w))
+	return clipView(lipgloss.JoinVertical(lipgloss.Left, header, rule, body, footer), w, h)
 }
 
-
-func (m model) renderChatRail(width,height int) string {
-	title := "Chats"
-	if m.showArchived { title = "Archived" }
-	if m.showStarred { title = "Starred" }
-	var b strings.Builder
-	b.WriteString(style().Foreground(white).Bold(true).Render(title))
-	unread := 0
-	for _,c := range m.chats { unread += c.Unread }
-	if unread>0 && !m.showArchived { b.WriteString("  "+style().Foreground(accent).Bold(true).Render(fmt.Sprintf("(%d unread)",unread))) }
-	b.WriteString("\n"+style().Foreground(muted).Render("/  Search chats or messages"))
-	b.WriteString("\n\n")
-	visible := max(1,height-6)
-	start := 0
-	if m.selected>=visible { start=m.selected-visible+1 }
-	end := min(len(m.chats),start+visible)
-	for i:=start;i<end;i++ {
-		chat:=m.chats[i]
-		name:=chatLabel(chat)
-		preview:=strings.TrimSpace(chat.LastMessage)
-		if preview=="" { preview="No messages yet" }
-		when:=""
-		if !chat.LastMessageAt.IsZero() { when=chat.LastMessageAt.Format("15:04") }
-		line1:=cut(name,max(6,width-13))
-		if chat.Pinned { line1="★ "+line1 }
-		if when!="" { line1 += "  "+when }
-		line2:=cut(preview,max(6,width-8))
-		row:=line1+"\n"+style().Foreground(muted).Render(line2)
-		rowStyle:=style().Width(width-6).Padding(0,1)
-		if i==m.selected { rowStyle=rowStyle.Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#55F2A3")).Foreground(white).Bold(true) } else { rowStyle=rowStyle.Foreground(subtle) }
-		if chat.Unread>0 { row += "  "+style().Foreground(accent).Bold(true).Render(fmt.Sprint(chat.Unread)) }
-		b.WriteString(rowStyle.Render(row)+"\n")
+func (m model) renderHeader(width int) string {
+	brand := style().Foreground(accent).Bold(true).Render("wazzup")
+	mode := style().Foreground(muted).Render("  " + m.modeLabel())
+	connection := style().Foreground(accent).Render(strings.ToLower(m.status))
+	if m.err != nil {
+		connection = style().Foreground(danger).Render(cut(m.err.Error(), 36))
 	}
-	if len(m.chats)==0 { b.WriteString("\n"+style().Foreground(muted).Render("No conversations here yet.")) }
-	borderColor:=lipgloss.Color("#554477"); if m.chatFocus { borderColor=lipgloss.Color("#55F2A3") }; return style().Width(width-2).Height(height-2).Padding(1,1).Border(lipgloss.RoundedBorder()).BorderForeground(borderColor).Render(b.String())
+	left := brand + mode
+	gap := max(1, width-lipgloss.Width(left)-lipgloss.Width(connection)-2)
+	return style().Padding(0, 1).Width(width).Render(left + strings.Repeat(" ", gap) + connection)
 }
 
-func chatLabel(c domain.Chat) string {
-	if strings.TrimSpace(c.Name)!="" { return strings.TrimSpace(c.Name) }
-	identifier:=strings.Split(c.JID,"@")[0]
-	if strings.HasSuffix(c.JID,"@lid") || identifier=="" { return "Unknown contact" }
-	return "+"+identifier
+func (m model) modeLabel() string {
+	switch {
+	case m.showHelp:
+		return "help"
+	case m.previewing:
+		return "preview"
+	case m.reacting:
+		return "react"
+	case m.searching:
+		return "search"
+	case m.composingNew:
+		return "new"
+	case m.filtering:
+		return "find"
+	case m.focus == focusMessages:
+		return "read"
+	case m.focus == focusComposer:
+		return "write"
+	default:
+		return "chats"
+	}
 }
 
-func (m model) renderWelcome(width,height int) string {
-	content:=style().Foreground(muted).Render("INBOX  /  READY")+"\n\n"+
-		style().Foreground(white).Bold(true).Render("Select a conversation")+
-		"\n"+style().Foreground(subtle).Render("Your messages will appear here.")+
-		"\n\n"+style().Foreground(accent).Bold(true).Render("/")+"  Search messages"+
-		"\n"+style().Foreground(accent).Bold(true).Render("Tab")+"  Navigate sidebar"+
-		"\n"+style().Foreground(accent).Bold(true).Render("?")+"  Keyboard shortcuts"
-	return style().Width(width-2).Height(height-2).Padding(2,3).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#554477")).Render(content)
-}
-
-func (m model) renderConversation(width,height int) string {
+func (m model) renderChatNames(width, height int) string {
 	var b strings.Builder
-	name:=m.active
-	for _,c:=range m.chats { if c.JID==m.active { name=chatLabel(c); break } }
-	titleStyle:=style().Foreground(white).Bold(true)
-	if !m.chatFocus { titleStyle=titleStyle.Foreground(accent) }
-	b.WriteString(titleStyle.Render(cut(name,width-6)))
-	b.WriteString("\n"+style().Foreground(muted).Render("Conversation  ·  "+map[bool]string{true:"Message pane focused",false:"Tab to focus chat list"}[!m.chatFocus]))
-	b.WriteString("\n"+style().Foreground(soft).Render(strings.Repeat("─",max(8,width-8)))+"\n")
+	if m.composingNew {
+		b.WriteString(style().Foreground(accent).Render(cut("/ "+m.filter+"▌", max(4, width))))
+		b.WriteString("\n")
+	} else if m.filtering || m.filter != "" {
+		b.WriteString(style().Foreground(accent).Render(cut("/ "+m.filter+"▌", max(4, width))))
+		b.WriteString("\n")
+	}
 
-	composerHeight:=4
-	available:=max(1,height-composerHeight-7)
-	end:=max(0,len(m.messages)-m.messageScroll)
-	start:=max(0,end-available)
-	for _,msg:=range m.messages[start:end] {
-		when:=msg.Timestamp.Format("15:04")
-		bubbleWidth:=max(10,min(width-12,72))
-		if msg.FromMe {
-			bubble:=style().Foreground(white).Background(lipgloss.Color("#123D2C")).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#2DAD72")).Padding(0,1).Width(bubbleWidth).Render(msg.Body)
-			b.WriteString(style().Align(lipgloss.Right).Width(width-6).Render(bubble+"  "+style().Foreground(muted).Render(when+" ✓✓"))+"\n")
-		} else {
-			b.WriteString(style().Foreground(lipgloss.Color("#C77DFF")).Bold(true).Render(cut(msg.SenderJID,max(8,width/2)))+"  "+style().Foreground(muted).Render(when)+"\n")
-			bubble:=style().Foreground(white).Background(lipgloss.Color("#202232")).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#45445C")).Padding(0,1).Width(bubbleWidth).Render(msg.Body)
-			b.WriteString(bubble+"\n")
+	names := m.listRows(width)
+	visible := max(1, height-m.listChrome())
+	start := m.visibleStart()
+	end := min(len(names), start+visible)
+	for i := start; i < end; i++ {
+		row := style().Width(width).MaxWidth(width).Foreground(dim).Render(names[i])
+		if i == m.selected && m.focus == focusChats {
+			row = style().Width(width).MaxWidth(width).Foreground(ink).Background(selectBg).Bold(true).Render(names[i])
+		} else if i == m.selected {
+			row = style().Width(width).MaxWidth(width).Foreground(ink).Render(names[i])
+		}
+		b.WriteString(row)
+		if i < end-1 {
+			b.WriteString("\n")
 		}
 	}
-	if len(m.messages)==0 { b.WriteString(style().Foreground(muted).Render("No messages yet. Say hello!\n")) }
-	if m.messageScroll>0 { b.WriteString(style().Foreground(muted).Render(fmt.Sprintf("↑ %d older messages · PgUp/PgDn to scroll",m.messageScroll))+"\n") }
-	b.WriteString("\n"+style().Foreground(muted).Render("MESSAGE"))
-	composerStyle:=style().Foreground(white).Background(lipgloss.Color("#171B2A")).Border(lipgloss.RoundedBorder()).Padding(0,1).Width(max(10,width-8))
-	if !m.chatFocus { composerStyle=composerStyle.BorderForeground(lipgloss.Color("#55F2A3")) } else { composerStyle=composerStyle.BorderForeground(lipgloss.Color("#45445C")) }
-	b.WriteString("\n"+composerStyle.Render("›  "+m.input+"▌"))
-	b.WriteString("\n"+style().Foreground(muted).Render("enter send  ·  /file PATH  ·  /react EMOJI  ·  /download"))
-	return style().Width(width-2).Height(height-2).Padding(1,2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#554477")).Render(b.String())
-}
-
-func (m model) renderFooter() string {
-	keys:=[]string{"↑/↓ or j/k  Move chats","enter  Open","tab  Switch pane","/  Search","p  Pin","a  Archive","v  Archived","?  Help","q  Quit"}
-	if m.active!="" && !m.chatFocus { keys=[]string{"tab/esc  Chat list","enter  Send","pgup/pgdn  Scroll messages","ctrl+u  Clear","?  Help","ctrl+c  Quit"} }
-	var b strings.Builder
-	for i,k:=range keys { if i>0 { b.WriteString(style().Foreground(soft).Render("  │  ")) }; b.WriteString(style().Foreground(lipgloss.Color("#C9B4FF")).Bold(true).Render(k)) }
-	return style().Padding(0,1).Width(max(20,m.width-2)).Render(b.String())
-}
-
-func (m model) renderHelp() string {
-	lines:=[]string{
-		style().Foreground(accent).Bold(true).Render("KEYBOARD SHORTCUTS"),"",
-		"↑ / ↓ or j / k       Navigate chats",
-		"Tab / shift+tab      Focus sidebar / chat list",
-		"enter                Open selected chat / activate sidebar",
-		"/                    Search local message history",
-		"p                    Pin / unpin selected chat",
-		"a                    Archive selected chat",
-		"v                    Toggle archived chats",
-		"s                    Toggle starred chats",
-		"esc                  Back to inbox / close search",
-		"q                    Quit","",
-		style().Foreground(accent).Render("INSIDE A CONVERSATION"),
-		"Type a message       Write in the composer",
-		"enter                Send message",
-		"/file PATH           Send a file",
-		"/react EMOJI         React to latest message",
-		"/download            Download latest attachment",
-		"ctrl+u               Clear composer",
-		"esc                  Return to inbox","",
-		style().Foreground(muted).Render("Press ? or esc to close this panel"),
-	}
-	return style().Foreground(white).Padding(2,4).Render(strings.Join(lines,"\n"))
-}
-func (m model) renderSearch() string {
-	return "\n"+style().Foreground(accent).Bold(true).Render("SEARCH MESSAGES")+
-		"\n\n"+style().Foreground(white).Render("/ "+m.query+"▌")+
-		"\n\n"+style().Foreground(muted).Render("Type to search your local message history  ·  enter search  ·  esc cancel")
-}
-func (m model) renderResults() string {
-	var b strings.Builder
-	b.WriteString(style().Foreground(accent).Bold(true).Render("SEARCH RESULTS")+"\n")
-	b.WriteString(style().Foreground(muted).Render("↑/↓ select  ·  enter open conversation  ·  / search again  ·  esc clear")+"\n\n")
-	for i,r:=range m.results {
-		marker:="  ";if i==m.selected{marker="› "}
-		b.WriteString(marker+style().Foreground(muted).Render(r.Timestamp.Format("Jan 02 15:04"))+"  "+style().Foreground(white).Bold(i==m.selected).Render(cut(r.ChatJID,22))+"\n")
-		b.WriteString("    "+cut(r.Body,max(10,m.width-10))+"\n\n")
-	}
-	return b.String()
-}
-func (m model) renderCompact() string {
-	if m.showHelp { return m.renderHelp() }
-	if m.searching { return m.renderSearch() }
-
-	width := max(24, m.width-4)
-	height := max(6, m.height-5)
-	var b strings.Builder
-
-	if m.active != "" {
-		name := m.active
-		for _, chat := range m.chats {
-			if chat.JID == m.active { name = chatLabel(chat); break }
+	if len(names) == 0 {
+		empty := "no chats"
+		switch {
+		case m.composingNew && m.filter != "":
+			empty = "no matches"
+		case m.composingNew:
+			empty = "type a name or number"
+		case m.filter != "":
+			empty = "no matches"
 		}
-		b.WriteString(style().Foreground(accent).Bold(true).Render(cut(name, width-4)))
-		b.WriteString("\n"+style().Foreground(muted).Render("Conversation  ·  esc back"))
-		b.WriteString("\n\n")
-		visible := max(1, height-8)
-		start := max(0, len(m.messages)-visible)
-		for _, msg := range m.messages[start:] {
-			who := "them"
-			if msg.FromMe { who = "you" }
-			b.WriteString(style().Foreground(muted).Render(who+" · "+msg.Timestamp.Format("15:04"))+"\n")
-			b.WriteString(cut(msg.Body, width-6)+"\n\n")
+		b.WriteString(style().Foreground(muted).Render(empty))
+	}
+	return fitPane(b.String(), width, height)
+}
+
+func (m model) listRows(width int) []string {
+	if len(m.results) > 0 && !m.composingNew {
+		rows := make([]string, 0, len(m.results))
+		for i, r := range m.results {
+			label := chatLabel(m.lookupChat(r.ChatJID))
+			if snippet := strings.TrimSpace(r.Body); snippet != "" {
+				label += "  " + oneLine(snippet)
+			}
+			rows = append(rows, m.listRow(label, 0, width, i == m.selected))
 		}
-		if len(m.messages)==0 { b.WriteString(style().Foreground(muted).Render("No messages yet. Say hello!\n\n")) }
-		b.WriteString(style().Foreground(accent).Render("MESSAGE")+"\n")
-		b.WriteString(style().Foreground(white).Background(lipgloss.Color("#171B2A")).Render("›  "+m.input+"▌"))
-		b.WriteString("\n"+style().Foreground(muted).Render("enter send  ·  /file PATH  ·  /react EMOJI  ·  /download"))
+		return rows
+	}
+	chats := m.visibleChats()
+	rows := make([]string, 0, len(chats))
+	for i, c := range chats {
+		rows = append(rows, m.listRow(chatLabel(c), c.Unread, width, i == m.selected))
+	}
+	return rows
+}
+
+func (m model) listRow(name string, unread int, width int, selected bool) string {
+	mark := "  "
+	if selected {
+		mark = "› "
+	}
+	badge := ""
+	if unread > 0 {
+		badge = fmt.Sprintf("%d", unread)
+	}
+	badgeW := ansi.StringWidth(badge)
+	gap := 0
+	if badgeW > 0 {
+		gap = 1
+	}
+	nameW := max(1, width-ansi.StringWidth(mark)-badgeW-gap)
+	label := cut(name, nameW)
+	pad := max(0, nameW-ansi.StringWidth(label))
+	row := mark + label + strings.Repeat(" ", pad)
+	if badge != "" {
+		row += " " + badge
+	}
+	return exactLine(row, width)
+}
+
+func oneLine(s string) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.Join(strings.Fields(s), " ")
+	return s
+}
+
+func (m model) renderChatWindow(width, height int) string {
+	if m.showHelp {
+		return fitPane(m.renderHelp(width), width, height)
+	}
+	if m.searching {
+		return fitPane(m.renderSearch(width), width, height)
+	}
+	if m.previewing {
+		return fitPane(m.renderPreview(width), width, height)
+	}
+	if m.reacting {
+		return fitPane(m.renderReact(width), width, height)
+	}
+	if m.composingNew {
+		return fitPane(style().Foreground(muted).Render("pick a contact\nenter opens  esc cancels"), width, height)
+	}
+	if m.active == "" {
+		return fitPane(style().Foreground(muted).Render("no chat"), width, height)
+	}
+
+	chat := m.lookupChat(m.active)
+	titleStyle := style().Foreground(ink).Bold(true)
+	if m.focus == focusMessages || m.focus == focusComposer {
+		titleStyle = titleStyle.Foreground(accent)
+	}
+	inner := max(8, width-1)
+	header := titleStyle.Render(cut(chatLabel(chat), inner))
+	msgH := max(1, height-3)
+	messages := m.renderMessages(inner, msgH)
+	composer := m.renderComposer(inner)
+	body := lipgloss.JoinVertical(lipgloss.Left,
+		header,
+		style().Foreground(line).Render(strings.Repeat("─", inner)),
+		style().Height(msgH).MaxHeight(msgH).Render(messages),
+		composer,
+	)
+	return fitPane(style().PaddingLeft(1).Render(body), width, height)
+}
+
+func (m model) renderMessages(width, height int) string {
+	if len(m.messages) == 0 {
+		return style().Foreground(muted).Render("empty")
+	}
+	lines := m.messageLines(width)
+	end := len(lines) - m.messageScroll
+	if end < 0 {
+		end = 0
+	}
+	if end > len(lines) {
+		end = len(lines)
+	}
+	start := max(0, end-height)
+	visible := append([]string{}, lines[start:end]...)
+	if m.messageScroll > 0 && start > 0 && len(visible) > 0 {
+		visible[0] = style().Foreground(muted).Render(cut("…", width))
+	}
+	for len(visible) < height {
+		visible = append([]string{""}, visible...)
+	}
+	return strings.Join(visible, "\n")
+}
+
+func (m model) messageLines(width int) []string {
+	group := isGroupChat(m.active)
+	bubbleW := max(16, min(width, width*3/4+8))
+	var lines []string
+	for _, msg := range m.messages {
+		when := "--:--"
+		if !msg.Timestamp.IsZero() {
+			when = msg.Timestamp.Format("15:04")
+		}
+		who := "you"
+		color := accent
+		if !msg.FromMe {
+			who = m.senderLabel(msg.SenderJID)
+			if !group {
+				who = chatLabel(m.lookupChat(m.active))
+			}
+			color = colorForSender(msg.SenderJID)
+		}
+		who = cut(who, 14)
+		prefixPlain := when + "  " + who
+		indent := strings.Repeat(" ", ansi.StringWidth(prefixPlain)+2)
+		body := strings.TrimSpace(msg.Body)
+		if body == "" {
+			body = " "
+		}
+		wrapW := max(8, bubbleW-ansi.StringWidth(indent))
+		wrapped := wrapText(body, wrapW)
+		block := make([]string, 0, len(wrapped))
+		for i, part := range wrapped {
+			if i == 0 {
+				block = append(block, style().Foreground(muted).Render(when)+"  "+style().Foreground(color).Bold(true).Render(who)+"  "+style().Foreground(ink).Render(part))
+				continue
+			}
+			block = append(block, style().Foreground(ink).Render(indent+part))
+		}
+		for _, line := range block {
+			if msg.FromMe {
+				lines = append(lines, style().Align(lipgloss.Right).Width(width).MaxWidth(width).Render(line))
+				continue
+			}
+			lines = append(lines, exactLine(line, width))
+		}
+		lines = append(lines, "")
+	}
+	return lines
+}
+
+func colorForSender(jid string) lipgloss.Color {
+	palette := []lipgloss.Color{"#53BDEB", "#E542A3", "#FFBC38", "#A78BFA", "#FF7A59", "#2DD4BF", "#F472B6", "#7DD3FC"}
+	var h uint32
+	for i := 0; i < len(jid); i++ {
+		h = h*33 + uint32(jid[i])
+	}
+	if len(palette) == 0 {
+		return accent
+	}
+	return palette[int(h)%len(palette)]
+}
+
+func wrapText(s string, width int) []string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	var out []string
+	for _, paragraph := range strings.Split(s, "\n") {
+		if strings.TrimSpace(paragraph) == "" {
+			out = append(out, "")
+			continue
+		}
+		out = append(out, wrapLine(paragraph, width)...)
+	}
+	if len(out) == 0 {
+		return []string{""}
+	}
+	return out
+}
+
+func wrapLine(s string, width int) []string {
+	if width <= 0 || ansi.StringWidth(s) <= width {
+		return []string{s}
+	}
+	var out []string
+	rest := s
+	for ansi.StringWidth(rest) > width {
+		part := ansi.Truncate(rest, width, "")
+		if part == "" || part == rest {
+			break
+		}
+		if i := strings.LastIndex(part, " "); i > 0 {
+			part = part[:i]
+		}
+		out = append(out, part)
+		rest = strings.TrimLeft(rest[len(part):], " ")
+	}
+	if rest != "" {
+		out = append(out, rest)
+	}
+	if len(out) == 0 {
+		return []string{s}
+	}
+	return out
+}
+
+func (m model) renderComposer(width int) string {
+	prompt := style().Foreground(muted).Render("> ")
+	if m.focus == focusComposer {
+		prompt = style().Foreground(accent).Bold(true).Render("> ")
+	}
+	text := m.input
+	if text == "" {
+		text = style().Foreground(muted).Render("message")
+	} else if m.focus == focusComposer {
+		text = style().Foreground(ink).Render(m.input + "▌")
 	} else {
-		unread := 0
-		for _, chat := range m.chats { unread += chat.Unread }
-		title := "Chats"
-		if m.showArchived { title = "Archived" }
-		if m.showStarred { title = "Starred" }
-		b.WriteString(style().Foreground(accent).Bold(true).Render("WAZZUP")+"  ")
-		b.WriteString(style().Foreground(white).Bold(true).Render(title))
-		if unread>0 && !m.showArchived { b.WriteString("  "+style().Foreground(accent).Render(fmt.Sprintf("%d unread", unread))) }
-		b.WriteString("\n"+style().Foreground(muted).Render("↑/↓ navigate  ·  enter open  ·  / search  ·  tab sections  ·  ? help  ·  q quit"))
-		b.WriteString("\n\n")
-		visible := max(1, height-5)
-		start := 0
-		if m.selected>=visible { start=m.selected-visible+1 }
-		end := min(len(m.chats), start+visible)
-		for i:=start; i<end; i++ {
-			chat := m.chats[i]
-			marker := "  "
-			if i==m.selected { marker = "› " }
-			name := chatLabel(chat)
-			preview := strings.TrimSpace(chat.LastMessage)
-			if preview=="" { preview="No messages yet" }
-			when := ""
-			if !chat.LastMessageAt.IsZero() { when=chat.LastMessageAt.Format("15:04") }
-			line := marker+style().Foreground(white).Bold(i==m.selected).Render(cut(name, max(8,width-24)))
-			if when!="" { line += "  "+style().Foreground(muted).Render(when) }
-			if chat.Unread>0 { line += "  "+style().Foreground(accent).Bold(true).Render(fmt.Sprint(chat.Unread)) }
-			b.WriteString(line+"\n")
-			b.WriteString("   "+style().Foreground(muted).Render(cut(preview, max(8,width-8)))+"\n")
-		}
-		if len(m.chats)==0 { b.WriteString(style().Foreground(muted).Render("No conversations yet.")) }
+		text = style().Foreground(ink).Render(m.input)
 	}
-	panel := style().Width(width-6).Height(height-2).Padding(1,2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#554477")).Render(b.String())
-	return lipgloss.JoinVertical(lipgloss.Left, panel, m.renderFooter())
+	return exactLine(prompt+text, width)
+}
+
+func (m model) renderFooter(width int) string {
+	keys := "↑↓ move   → read   / find   ^n new   ? help"
+	switch {
+	case m.previewing:
+		keys = "d download   o open   esc close"
+	case m.reacting:
+		keys = "← → pick   1-9 send   enter send   esc cancel"
+	case m.composingNew:
+		keys = "↑↓ pick   enter open   esc cancel"
+	case m.filtering:
+		keys = "↑↓ pick   enter done   esc cancel"
+	case m.searching:
+		keys = "type   enter search   esc cancel"
+	case len(m.results) > 0:
+		keys = "↑↓ hit   → read   esc clear"
+	case m.focus == focusMessages:
+		keys = "↑↓ scroll   p preview   o open   / find   ? help"
+	case m.focus == focusComposer:
+		keys = "enter send   esc chats   ↑ older"
+	}
+	return style().Foreground(muted).Padding(0, 1).Width(width).Render(cut(keys, max(8, width-2)))
+}
+
+func (m model) renderHelp(width int) string {
+	plain := []string{
+		"keys",
+		"",
+		"↑ ↓          move chats, or scroll messages",
+		"← → tab      switch pane",
+		"enter        write, or send",
+		"/            find a chat",
+		"ctrl+n       new chat from contacts",
+		"f4           search message text",
+		"p d o        preview, download, open attachment",
+		"ctrl+p       pin",
+		"ctrl+a       archive",
+		"f2 f3        archived, pinned",
+		"esc          clear or back",
+		"ctrl+c       quit",
+		"",
+		"/file PATH   send a file",
+		"/react       pick an emoji reaction",
+		"r            react from the message pane",
+		"/download    save latest attachment",
+		"/open        open latest attachment",
+		"",
+		"any key closes help",
+	}
+	lines := make([]string, 0, len(plain))
+	for i, line := range plain {
+		text := cut(line, max(8, width-2))
+		switch {
+		case i == 0:
+			lines = append(lines, style().Foreground(accent).Bold(true).Render(text))
+		case line == "any key closes help":
+			lines = append(lines, style().Foreground(muted).Render(text))
+		default:
+			lines = append(lines, style().Foreground(ink).Render(text))
+		}
+	}
+	return style().Padding(1, 1).Render(strings.Join(lines, "\n"))
+}
+
+func (m model) renderReact(width int) string {
+	choices := reactionChoices()
+	var row strings.Builder
+	for i, emoji := range choices {
+		label := " " + emoji + " "
+		if i == m.reactIndex {
+			row.WriteString(style().Foreground(ink).Background(selectBg).Bold(true).Render(label))
+		} else {
+			row.WriteString(style().Foreground(ink).Render(label))
+		}
+	}
+	target := "latest message"
+	if len(m.messages) > 0 {
+		body := oneLine(m.messages[len(m.messages)-1].Body)
+		if m.focusMessageID != "" {
+			for _, msg := range m.messages {
+				if msg.ID == m.focusMessageID {
+					body = oneLine(msg.Body)
+					break
+				}
+			}
+		}
+		if body != "" {
+			target = cut(body, max(8, width-4))
+		}
+	}
+	return style().PaddingLeft(1).Width(max(8, width)).Render(
+		style().Foreground(accent).Bold(true).Render("react") +
+			"\n" + style().Foreground(muted).Render(target) +
+			"\n\n" + row.String() +
+			"\n\n" + style().Foreground(muted).Render("← → pick   enter send   esc cancel"),
+	)
+}
+
+func (m model) renderPreview(width int) string {
+	att := m.preview
+	kind := att.Kind
+	if kind == "" {
+		kind = "attachment"
+	}
+	name := att.FileName
+	if name == "" {
+		name = kind
+	}
+	lines := []string{
+		style().Foreground(accent).Bold(true).Render("preview"),
+		"",
+		style().Foreground(ink).Render(kind + "  " + name),
+	}
+	if att.MimeType != "" {
+		lines = append(lines, style().Foreground(ink).Render("Format: "+att.MimeType))
+	}
+	if att.Size > 0 {
+		lines = append(lines, style().Foreground(ink).Render("Size: "+formatSize(att.Size)))
+	}
+	if strings.TrimSpace(att.Caption) != "" {
+		lines = append(lines, "", style().Foreground(ink).Render(cut("Caption: "+att.Caption, max(8, width-4))))
+	}
+	lines = append(lines, "", style().Foreground(muted).Render("d download   o open   esc close"))
+	return style().Padding(1, 1).Width(max(8, width)).Render(strings.Join(lines, "\n"))
+}
+
+func formatSize(n int64) string {
+	switch {
+	case n >= 1024*1024:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
+	case n >= 1024:
+		return fmt.Sprintf("%.1f KB", float64(n)/1024)
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
+func (m model) renderSearch(width int) string {
+	return style().Width(max(8, width)).Render(
+		style().Foreground(accent).Bold(true).Render("search") +
+			"\n" + style().Foreground(ink).Render(cut(m.query+"▌", max(4, width))) +
+			"\n" + style().Foreground(muted).Render("enter runs   esc cancels"),
+	)
 }
