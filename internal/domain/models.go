@@ -38,4 +38,5 @@ type Event struct {
 	ReceiptChat   string
 	ReceiptSender string
 	ReceiptStatus string
+	Connection    string
 }

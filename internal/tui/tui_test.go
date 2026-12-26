@@ -490,6 +490,33 @@ func TestNewChatListsContactsSeparately(t *testing.T) {
 	}
 }
 
+func TestConnectionEventsReportLogoutRevokeAndOffline(t *testing.T) {
+	m := model{width: 100, height: 24, status: "Connected"}
+	next, _ := m.Update(incomingMsg(domain.Event{Connection: "offline"}))
+	got := next.(model)
+	if got.status != "Offline, reconnecting" {
+		t.Fatalf("expected offline reconnect status, got %q", got.status)
+	}
+	if !strings.Contains(strings.ToLower(stripANSI(got.View())), "offline") {
+		t.Fatalf("expected the header to show offline:\n%s", stripANSI(got.View()))
+	}
+	next, _ = got.Update(incomingMsg(domain.Event{Connection: "logged out"}))
+	got = next.(model)
+	if got.status != "Logged out" {
+		t.Fatalf("expected logged out status, got %q", got.status)
+	}
+	next, _ = got.Update(incomingMsg(domain.Event{Connection: "revoked"}))
+	got = next.(model)
+	if got.status != "Session revoked" {
+		t.Fatalf("expected revoked status, got %q", got.status)
+	}
+	next, _ = got.Update(incomingMsg(domain.Event{Connection: "connected"}))
+	got = next.(model)
+	if got.status != "Connected" {
+		t.Fatalf("expected connected status after recovery, got %q", got.status)
+	}
+}
+
 func TestSelectingOldestMessageKeepsTheChatOpen(t *testing.T) {
 	m := model{
 		width:  100,

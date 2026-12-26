@@ -36,9 +36,28 @@ func New(ctx context.Context, cfg config.Config) (*Client, error) {
 		return nil, err
 	}
 	c := whatsmeow.NewClient(device, nil)
+	c.EnableAutoReconnect = true
 	out := &Client{client: c, container: db, events: make(chan domain.Event, 8192)}
 	c.AddEventHandler(func(evt any) {
 		switch e := evt.(type) {
+		case *events.Connected, *events.KeepAliveRestored:
+			out.publishConnection("connected")
+		case *events.Disconnected, *events.KeepAliveTimeout:
+			out.publishConnection("offline")
+			go out.reconnect()
+		case *events.LoggedOut:
+			out.publishConnection("logged out")
+		case *events.StreamReplaced:
+			out.publishConnection("revoked")
+		case *events.ConnectFailure:
+			if e.Reason.IsLoggedOut() {
+				out.publishConnection("logged out")
+			} else {
+				out.publishConnection("offline")
+				go out.reconnect()
+			}
+		case *events.TemporaryBan, *events.ClientOutdated:
+			out.publishConnection("revoked")
 		case *events.Message:
 			if e.Message == nil {
 				return
@@ -117,6 +136,21 @@ func messageText(m *waProto.Message) string {
 	return ""
 }
 func (c *Client) Events() <-chan domain.Event { return c.events }
+func (c *Client) publishConnection(state string) {
+	if c == nil {
+		return
+	}
+	select {
+	case c.events <- domain.Event{Connection: state}:
+	default:
+	}
+}
+func (c *Client) reconnect() {
+	if c == nil || c.client == nil || c.client.IsConnected() || !c.IsLoggedIn() {
+		return
+	}
+	_ = c.client.Connect()
+}
 func (c *Client) PublishChat(chat domain.Chat) {
 	if c == nil {
 		return

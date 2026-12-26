@@ -270,6 +270,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.openSelected()
 	case incomingMsg:
 		e := domain.Event(v)
+		if e.Connection != "" {
+			m.status = connectionLabel(e.Connection)
+			if e.Connection == "connected" {
+				m.err = nil
+			}
+			return m, nil
+		}
 		if e.Chat != nil {
 			if err := m.app.SaveChat(*e.Chat); err != nil {
 				m.err = err
@@ -1403,6 +1410,26 @@ func isGroupChat(jid string) bool {
 	return strings.HasSuffix(jid, "@g.us")
 }
 
+func connectionLabel(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "connected":
+		return "Connected"
+	case "offline":
+		return "Offline, reconnecting"
+	case "logged out":
+		return "Logged out"
+	case "revoked":
+		return "Session revoked"
+	default:
+		return state
+	}
+}
+
+func connectionProblem(status string) bool {
+	s := strings.ToLower(status)
+	return strings.Contains(s, "offline") || strings.Contains(s, "logged out") || strings.Contains(s, "revoked")
+}
+
 func chatLabel(c domain.Chat) string {
 	name := strings.TrimSpace(c.Name)
 	identifier := strings.Split(c.JID, "@")[0]
@@ -1591,6 +1618,9 @@ func (m model) renderHeader(width int) string {
 	brand := style().Foreground(accent).Bold(true).Render("wazzup")
 	mode := style().Foreground(muted).Render("  " + m.modeLabel())
 	connection := style().Foreground(accent).Render(strings.ToLower(m.status))
+	if connectionProblem(m.status) {
+		connection = style().Foreground(danger).Render(strings.ToLower(m.status))
+	}
 	if m.err != nil {
 		connection = style().Foreground(danger).Render(cut(m.err.Error(), 36))
 	}
