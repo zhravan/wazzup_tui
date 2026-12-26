@@ -7,6 +7,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: semantic-release-main
+  cancel-in-progress: false
+
 jobs:
   version:
     name: Calculate semantic version
