@@ -46,6 +46,7 @@ type model struct {
 	focusMessageID   string
 	replyToID        string
 	showHelp         bool
+	helpScroll       int
 	previewing       bool
 	preview          domain.Attachment
 	reacting         bool
@@ -372,11 +373,11 @@ func (m model) handleKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	if m.showHelp {
-		m.showHelp = false
-		return m, nil
+		return m.handleHelpKey(v)
 	}
 	if key == "f1" {
 		m.showHelp = true
+		m.helpScroll = 0
 		return m, nil
 	}
 	if m.previewing {
@@ -478,6 +479,7 @@ func (m model) handleKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "?":
 		if m.focus != focusComposer {
 			m.showHelp = true
+			m.helpScroll = 0
 			return m, nil
 		}
 		m.focus = focusComposer
@@ -807,7 +809,63 @@ func (m model) handleSearchKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m model) handleHelpKey(v tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch v.String() {
+	case "esc", "?", "f1", "q":
+		m.showHelp = false
+		m.helpScroll = 0
+		return m, nil
+	case "up":
+		return m.scrollHelp(-1), nil
+	case "down":
+		return m.scrollHelp(1), nil
+	case "pgup":
+		return m.scrollHelp(-m.helpPage()), nil
+	case "pgdown":
+		return m.scrollHelp(m.helpPage()), nil
+	case "home":
+		m.helpScroll = 0
+		return m, nil
+	case "end":
+		m.helpScroll = m.maxHelpScroll()
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m model) helpPage() int {
+	return max(3, m.bodyHeight()-2)
+}
+
+func (m model) maxHelpScroll() int {
+	w, _ := m.termSize()
+	rightW := max(8, w-m.leftWidth()-1)
+	lines := len(m.helpLines(max(8, rightW-2)))
+	visible := max(1, m.bodyHeight()-2)
+	return max(0, lines-visible)
+}
+
+func (m model) scrollHelp(delta int) model {
+	m.helpScroll += delta
+	if m.helpScroll < 0 {
+		m.helpScroll = 0
+	}
+	if maxScroll := m.maxHelpScroll(); m.helpScroll > maxScroll {
+		m.helpScroll = maxScroll
+	}
+	return m
+}
+
 func (m model) handleMouse(v tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if m.showHelp {
+		switch v.Button {
+		case tea.MouseButtonWheelUp:
+			return m.scrollHelp(-3), nil
+		case tea.MouseButtonWheelDown:
+			return m.scrollHelp(3), nil
+		}
+		return m, nil
+	}
 	leftW := m.leftWidth()
 	switch v.Button {
 	case tea.MouseButtonWheelUp:
@@ -1153,9 +1211,9 @@ func (m model) listChrome() int {
 
 func (m model) listRowHeight() int {
 	if m.composingNew {
-		return 1
+		return 2
 	}
-	return 2
+	return 3
 }
 
 func (m model) visibleChatCount() int {
@@ -1172,7 +1230,8 @@ func (m model) visibleStart() int {
 
 func (m model) chatIndexAt(y int) int {
 	// Header and rule occupy Y=0 and Y=1. The first chat row follows any
-	// one-line find or new-chat prompt. Conversation rows are two lines tall.
+	// one-line find or new-chat prompt. Conversation rows are name, preview,
+	// then a blank spacer line.
 	row := y - (2 + m.listChrome())
 	if row < 0 {
 		return -1
@@ -1716,7 +1775,7 @@ func (m model) listEntries(width int) [][]string {
 		contacts := m.visibleContacts()
 		rows := make([][]string, 0, len(contacts))
 		for i, c := range contacts {
-			rows = append(rows, []string{m.listRow(chatLabel(c), 0, width, i == m.selected)})
+			rows = append(rows, []string{m.listRow(chatLabel(c), 0, width, i == m.selected), exactLine("", width)})
 		}
 		return rows
 	}
@@ -1772,7 +1831,7 @@ func (m model) chatListRow(name, preview string, at time.Time, unread int, width
 	if badge != "" {
 		bottom += " " + badge
 	}
-	return []string{exactLine(top, width), exactLine(bottom, width)}
+	return []string{exactLine(top, width), exactLine(bottom, width), exactLine("", width)}
 }
 
 func (m model) listRow(name string, unread int, width int, selected bool) string {
@@ -1834,7 +1893,7 @@ func oneLine(s string) string {
 
 func (m model) renderChatWindow(width, height int) string {
 	if m.showHelp {
-		return fitPane(m.renderHelp(width), width, height)
+		return fitPane(m.renderHelp(width, height), width, height)
 	}
 	if m.searching {
 		return fitPane(m.renderSearch(width), width, height)
@@ -2040,6 +2099,8 @@ func (m model) renderComposer(width int) string {
 func (m model) renderFooter(width int) string {
 	keys := "↑↓ move   → read   / find   ^n new   ? help"
 	switch {
+	case m.showHelp:
+		keys = "↑↓ scroll help   esc close"
 	case m.previewing:
 		keys = "d download   o open   esc close"
 	case m.reacting:
@@ -2064,7 +2125,7 @@ func (m model) renderFooter(width int) string {
 	return style().Foreground(muted).Padding(0, 1).Width(width).Render(cut(keys, max(8, width-2)))
 }
 
-func (m model) renderHelp(width int) string {
+func (m model) helpLines(width int) []string {
 	plain := []string{
 		"keys",
 		"",
@@ -2088,21 +2149,49 @@ func (m model) renderHelp(width int) string {
 		"/download    save selected attachment",
 		"/open        open selected attachment",
 		"",
-		"any key closes help",
+		"esc or ? closes help",
 	}
-	lines := make([]string, 0, len(plain))
+	lines := make([]string, 0, len(plain)+4)
+	inner := max(8, width)
 	for i, line := range plain {
-		text := cut(line, max(8, width-2))
-		switch {
-		case i == 0:
-			lines = append(lines, style().Foreground(accent).Bold(true).Render(text))
-		case line == "any key closes help":
-			lines = append(lines, style().Foreground(muted).Render(text))
-		default:
-			lines = append(lines, style().Foreground(ink).Render(text))
+		wrapped := wrapText(line, inner)
+		if line == "" {
+			wrapped = []string{""}
+		}
+		for _, part := range wrapped {
+			switch {
+			case i == 0:
+				lines = append(lines, style().Foreground(accent).Bold(true).Render(part))
+			case line == "esc or ? closes help":
+				lines = append(lines, style().Foreground(muted).Render(part))
+			default:
+				lines = append(lines, style().Foreground(ink).Render(part))
+			}
 		}
 	}
-	return style().Padding(1, 1).Render(strings.Join(lines, "\n"))
+	return lines
+}
+
+func (m model) renderHelp(width, height int) string {
+	innerW := max(8, width-2)
+	innerH := max(1, height-2)
+	lines := m.helpLines(innerW)
+	start := m.helpScroll
+	if start > max(0, len(lines)-innerH) {
+		start = max(0, len(lines)-innerH)
+	}
+	end := min(len(lines), start+innerH)
+	visible := append([]string{}, lines[start:end]...)
+	if start > 0 && len(visible) > 0 {
+		visible[0] = style().Foreground(muted).Render(cut("…", innerW))
+	}
+	if end < len(lines) && len(visible) > 0 {
+		visible[len(visible)-1] = style().Foreground(muted).Render(cut("↓ more shortcuts", innerW))
+	}
+	for len(visible) < innerH {
+		visible = append(visible, "")
+	}
+	return style().Padding(1, 1).Render(strings.Join(visible, "\n"))
 }
 
 func (m model) renderReact(width int) string {

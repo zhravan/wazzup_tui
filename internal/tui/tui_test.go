@@ -50,6 +50,18 @@ func TestChatListShowsPreviewTimeAndUnread(t *testing.T) {
 	if !strings.Contains(left, "3") {
 		t.Fatalf("expected unread count on the chat row:\n%s", view)
 	}
+	if !strings.Contains(left, "Alice") || !strings.Contains(left, "Family Group") {
+		t.Fatalf("expected both chat names in the list:\n%s", left)
+	}
+	alice := strings.Index(left, "Alice")
+	family := strings.Index(left, "Family Group")
+	if alice < 0 || family < 0 || family <= alice {
+		t.Fatalf("expected Family Group after Alice in the chat list:\n%s", left)
+	}
+	between := left[alice:family]
+	if strings.Count(between, "\n") < 3 {
+		t.Fatalf("expected a blank spacer line between chat names:\n%s", left)
+	}
 }
 
 func TestGroupChatShowsSenderAndKind(t *testing.T) {
@@ -297,7 +309,10 @@ func TestChatClickSelectsTheClickedRow(t *testing.T) {
 	if got := m.chatIndexAt(3); got != 0 {
 		t.Fatalf("expected the preview line of the first chat to stay index 0, got %d", got)
 	}
-	if got := m.chatIndexAt(4); got != 1 {
+	if got := m.chatIndexAt(4); got != 0 {
+		t.Fatalf("expected the spacer line of the first chat to stay index 0, got %d", got)
+	}
+	if got := m.chatIndexAt(5); got != 1 {
 		t.Fatalf("expected the second chat row to be index 1, got %d", got)
 	}
 }
@@ -400,6 +415,30 @@ func TestBothWindowsStayVisibleDuringHelpAndSearch(t *testing.T) {
 	assertBothWindows(t, help, "Alice")
 	if !strings.Contains(stripANSI(help.View()), "keys") {
 		t.Fatalf("expected help to appear in the chat window:\n%s", stripANSI(help.View()))
+	}
+	next, _ := help.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	stillOpen := next.(model)
+	if !stillOpen.showHelp {
+		t.Fatal("expected help to stay open after an unrelated key")
+	}
+	next, _ = stillOpen.Update(tea.KeyMsg{Type: tea.KeyDown})
+	scrolled := next.(model)
+	if !scrolled.showHelp {
+		t.Fatal("expected down arrow to scroll help instead of closing it")
+	}
+	seen := stripANSI(help.View())
+	for i := 0; i < 20 && !strings.Contains(seen, "/open"); i++ {
+		next, _ = help.Update(tea.KeyMsg{Type: tea.KeyDown})
+		help = next.(model)
+		seen += "\n" + stripANSI(help.View())
+	}
+	if !strings.Contains(seen, "/open") || !strings.Contains(seen, "ctrl+c") {
+		t.Fatalf("expected help scrolling to reveal the remaining shortcuts:\n%s", seen)
+	}
+	next, _ = help.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	closed := next.(model)
+	if closed.showHelp {
+		t.Fatal("expected esc to close help")
 	}
 
 	search := base
