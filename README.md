@@ -91,7 +91,7 @@ The inbox is two columns: conversations on the left, the open chat on the right.
 - Read receipts and delivery/read status updates
 - Pin/archive and unread counters
 - Conversation list with last-message preview, time, and unread, separate from contacts, with a new-chat picker
-- Attachment preview, download, and open
+- Attachment preview, download, and open, with a capped download cache
 - Text message sending
 - Linux amd64/arm64 and macOS arm64 release binaries
 - SHA-256 verified installer

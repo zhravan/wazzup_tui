@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/zhravan/wazzup_tui/internal/domain"
@@ -25,6 +27,7 @@ func New(s *storage.Store, w *whatsapp.Client, dataDir string) *Application {
 	return &Application{Store: s, WA: w, DataDir: dataDir}
 }
 func (a *Application) Start(ctx context.Context) error {
+	_ = a.pruneDownloads()
 	if err := a.WA.Connect(ctx); err != nil {
 		return err
 	}
@@ -173,10 +176,14 @@ func (a *Application) Download(ctx context.Context, m domain.Message) (string, e
 	if att, inspectErr := a.Attachment(m); inspectErr == nil && att.FileName != "" {
 		name = att.FileName
 	}
+	if len(data) > maxDownloadFileBytes {
+		return "", fmt.Errorf("attachment is larger than %d MB", maxDownloadFileBytes>>20)
+	}
 	path := filepath.Join(dir, safeFileName(m.ID, name))
 	if err = os.WriteFile(path, data, 0600); err != nil {
 		return "", err
 	}
+	_ = a.pruneDownloads()
 	return path, nil
 }
 func (a *Application) OpenAttachment(ctx context.Context, m domain.Message) (string, error) {
@@ -189,11 +196,67 @@ func (a *Application) OpenAttachment(ctx context.Context, m domain.Message) (str
 	}
 	return path, nil
 }
+
+const (
+	maxDownloadFileBytes = 64 << 20
+	maxDownloadCache     = 200 << 20
+	maxDownloadFiles     = 200
+	maxDownloadAge       = 14 * 24 * time.Hour
+)
+
 func (a *Application) downloadDir() string {
 	if a != nil && strings.TrimSpace(a.DataDir) != "" {
 		return filepath.Join(a.DataDir, "downloads")
 	}
 	return filepath.Join(os.TempDir(), "wazzup-downloads")
+}
+
+func (a *Application) pruneDownloads() error {
+	return pruneDownloadDir(a.downloadDir(), time.Now())
+}
+
+type downloadFile struct {
+	path    string
+	size    int64
+	modTime time.Time
+}
+
+func pruneDownloadDir(dir string, now time.Time) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	files := make([]downloadFile, 0, len(entries))
+	var total int64
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		if now.Sub(info.ModTime()) > maxDownloadAge {
+			_ = os.Remove(path)
+			continue
+		}
+		files = append(files, downloadFile{path: path, size: info.Size(), modTime: info.ModTime()})
+		total += info.Size()
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].modTime.Before(files[j].modTime)
+	})
+	for len(files) > 0 && (len(files) > maxDownloadFiles || total > maxDownloadCache) {
+		oldest := files[0]
+		files = files[1:]
+		_ = os.Remove(oldest.path)
+		total -= oldest.size
+	}
+	return nil
 }
 func safeFileName(id, name string) string {
 	name = filepath.Base(strings.TrimSpace(name))
